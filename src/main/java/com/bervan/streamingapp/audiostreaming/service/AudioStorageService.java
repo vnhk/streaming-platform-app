@@ -91,6 +91,23 @@ public class AudioStorageService {
         return ensureStoragePathEndsWithSlash(getAudioRelativePath() + "/" + rel);
     }
 
+    private synchronized boolean ensureRootDirectoryMetadataForCurrentUser() {
+        String cleanPath = getAudioRelativePath();
+        if (cleanPath.startsWith("/")) cleanPath = cleanPath.substring(1);
+        while (cleanPath.endsWith("/")) cleanPath = cleanPath.substring(0, cleanPath.length() - 1);
+
+        try {
+            if (fileDBStorageService.loadByPathAndFilename("/", cleanPath).isEmpty()) {
+                fileServiceManager.createEmptyDirectory("/", cleanPath);
+                log.info("Registered audio library directory metadata for the authenticated user: {}", cleanPath);
+                return true;
+            }
+        } catch (Exception e) {
+            log.warn("Could not register audio library directory metadata: {}", e.getMessage());
+        }
+        return false;
+    }
+
     private void ensureDirectoryMetadata(String parentStoragePath, String dirName) {
         try {
             String cleanParent = ensureStoragePathEndsWithSlash(parentStoragePath);
@@ -175,24 +192,10 @@ public class AudioStorageService {
     public void init() {
         try {
             Path root = getAudioLibraryRoot();
-            String cleanPath = getAudioRelativePath();
-            if (cleanPath.startsWith("/")) cleanPath = cleanPath.substring(1);
-            while (cleanPath.endsWith("/")) cleanPath = cleanPath.substring(0, cleanPath.length() - 1);
-
-            final String targetName = cleanPath;
-            List<Metadata> existing = fileDBStorageService.loadByPathAndFilename("/", targetName);
-            boolean onDisk = Files.exists(root);
-
-            if (existing.isEmpty()) {
-                if (!onDisk) {
-                    fileServiceManager.createEmptyDirectory("/", targetName);
-                    log.info("Initialized audio library directory via FileServiceManager at: {}", root.toAbsolutePath());
-                } else {
-                    fileDBStorageService.createEmptyDirectory("/", targetName);
-                    log.info("Registered audio library directory metadata in DB: {}", targetName);
-                }
-            } else if (!onDisk) {
-                fileDiskStorageService.createEmptyDirectory("/", targetName);
+            if (!Files.exists(root)) {
+                String cleanPath = getAudioRelativePath();
+                if (cleanPath.startsWith("/")) cleanPath = cleanPath.substring(1);
+                fileDiskStorageService.createEmptyDirectory("/", cleanPath);
             }
             reloadAll();
         } catch (Exception e) {
@@ -1253,6 +1256,9 @@ public class AudioStorageService {
     }
 
     public AudioLibrarySummary getLibrarySummary(String query, String genre, String artist, Integer year) {
+        if (ensureRootDirectoryMetadataForCurrentUser()) {
+            reloadAll();
+        }
         List<AudioAlbum> filtered = albumsById.values().stream()
                 .filter(a -> {
                     if (query != null && !query.isBlank()) {

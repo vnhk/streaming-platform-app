@@ -5,6 +5,7 @@ import com.bervan.logging.JsonLogger;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
 
+import java.io.EOFException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,7 +24,6 @@ public class RemoteControlWebSocketHandler implements WebSocketHandler {
 
         if ("TV".equals(deviceType)) {
             tvSessions.put(sessionKey, session);
-            log.info("TV connected for room: " + sessionKey);
         } else if ("REMOTE".equals(deviceType)) {
             remoteSessions.put(sessionKey, session);
             log.info("Remote control connected for room: " + sessionKey);
@@ -56,7 +56,9 @@ public class RemoteControlWebSocketHandler implements WebSocketHandler {
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
         String msg = exception != null ? exception.getMessage() : "";
-        if (msg != null && (msg.contains("CLOSED") || msg.contains("Broken pipe") || msg.contains("Connection reset"))) {
+        if (exception instanceof EOFException) {
+            log.debug("WebSocket client closed the connection");
+        } else if (msg != null && (msg.contains("CLOSED") || msg.contains("Broken pipe") || msg.contains("Connection reset"))) {
             log.warn("WebSocket client disconnected: " + msg);
         } else {
             log.error("WebSocket transport error: " + msg, exception);

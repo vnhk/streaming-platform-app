@@ -58,24 +58,37 @@ public class AudioPlaylistService {
 
     @PostConstruct
     public void init() {
-        ensurePlaylistsDirectoryExists();
+        ensurePlaylistsDirectoryExistsOnDisk();
         reloadPlaylists();
     }
 
-    private void ensurePlaylistsDirectoryExists() {
+    private void ensurePlaylistsDirectoryExistsOnDisk() {
         try {
             Path dir = getPlaylistsDirectory();
             if (!Files.exists(dir)) {
                 String base = storageService.getAudioRelativePath();
-                if (!base.startsWith("/")) base = "/" + base;
-                while (base.endsWith("/") && base.length() > 1) {
-                    base = base.substring(0, base.length() - 1);
-                }
-                fileServiceManager.createEmptyDirectory(base + "/", "Playlists");
+                fileDiskStorageService.createEmptyDirectory(base, "Playlists");
                 log.info("Initialized Playlists directory at {}", dir);
             }
         } catch (Exception e) {
             log.warn("Could not ensure playlists directory: {}", e.getMessage());
+        }
+    }
+
+    private void ensurePlaylistsDirectoryExists() {
+        ensurePlaylistsDirectoryExistsOnDisk();
+        String base = storageService.getAudioRelativePath();
+        if (!base.startsWith("/")) base = "/" + base;
+        while (base.endsWith("/") && base.length() > 1) {
+            base = base.substring(0, base.length() - 1);
+        }
+
+        try {
+            if (fileDBStorageService.loadByPathAndFilename(base + "/", "Playlists").isEmpty()) {
+                fileServiceManager.createEmptyDirectory(base + "/", "Playlists");
+            }
+        } catch (Exception e) {
+            log.warn("Could not register playlists directory metadata: {}", e.getMessage());
         }
     }
 
