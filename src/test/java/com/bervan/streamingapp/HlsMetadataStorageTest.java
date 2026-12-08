@@ -1,5 +1,7 @@
 package com.bervan.streamingapp;
 
+import com.bervan.common.user.User;
+import com.bervan.common.user.UserRepository;
 import com.bervan.common.search.SearchService;
 import com.bervan.filestorage.model.Metadata;
 import com.bervan.filestorage.policy.FileStoragePolicies;
@@ -39,10 +41,20 @@ class HlsMetadataStorageTest {
     private LoadStorageAndIntegrateWithDB sync;
     private HlsFileStoragePolicy policy;
     private FileStoragePolicy hooks;
+    private FileStorageOwnerService ownerService;
+
+    private Path storageRoot() {
+        return root.resolve("test-user");
+    }
 
     @BeforeEach
     void setUp() {
-        disk = spy(new FileDiskStorageService());
+        User user = new User();
+        user.setId(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        user.setUsername("test-user");
+        UserRepository users = mock(UserRepository.class);
+        when(users.findByLockedAccountFalseAndDeletedFalse()).thenReturn(List.of(user));
+        disk = spy(new FileDiskStorageService(users));
         ReflectionTestUtils.setField(disk, "FOLDERS", List.of("main"));
         ReflectionTestUtils.setField(disk, "folderMapping", Map.of("main", root.toString()));
         ReflectionTestUtils.setField(disk, "autoMapping", Map.of());
@@ -64,13 +76,19 @@ class HlsMetadataStorageTest {
         when(repository.findByPathAndInTrashFalse(anyString())).thenAnswer(i -> matching(m -> m.getPath().equals(i.getArgument(0)) && !m.isInTrash()));
         when(repository.findByPathAndFilenameAndInTrashTrue(anyString(), anyString())).thenAnswer(i ->
                 matching(m -> m.getPath().equals(i.getArgument(0)) && m.getFilename().equals(i.getArgument(1)) && m.isInTrash()).stream().toList());
-        database = spy(new FileDBStorageService(repository));
+        ownerService = new FileStorageOwnerService(disk, users,
+                mock(com.bervan.filestorage.repository.MetadataAccessGrantRepository.class));
+        database = spy(new FileDBStorageService(repository, ownerService));
         policy = new HlsFileStoragePolicy("/Configured Videos", disk);
         hooks = mock(FileStoragePolicy.class, CALLS_REAL_METHODS);
         FileStoragePolicies policies = new FileStoragePolicies(List.of(policy, hooks));
-        sync = new LoadStorageAndIntegrateWithDB(database, disk, policies);
+        sync = new LoadStorageAndIntegrateWithDB(database, disk, policies, ownerService);
         manager = new FileServiceManager(database, mock(SearchService.class), disk, repository, sync, policies,
-                new FileZipImportService(disk, database, policies), new FileDirectoryContents(database, disk, policies));
+                new FileZipImportService(disk, database, policies), ownerService,
+                new FileZipExportService(database, disk,
+                        new FileDirectoryContents(database, disk, policies, ownerService), ownerService),
+                new FileStorageSizeService(database, disk,
+                        new FileDirectoryContents(database, disk, policies, ownerService), ownerService));
     }
 
     private Set<Metadata> matching(Predicate<Metadata> condition) {
@@ -78,7 +96,7 @@ class HlsMetadataStorageTest {
     }
 
     private void write(String relative, String content) throws Exception {
-        Path target = root.resolve(relative);
+        Path target = storageRoot().resolve(relative);
         Files.createDirectories(target.getParent());
         Files.writeString(target, content);
     }
@@ -122,7 +140,7 @@ class HlsMetadataStorageTest {
         assertFalse(records.values().stream().anyMatch(m -> !m.isDirectory() && m.getPath().startsWith("/Configured Videos/Film/")
                 && Set.of("ts", "m4s").contains(m.getExtension())));
         try (var files = Files.walk(root)) { assertEquals(before, files.collect(Collectors.toSet())); }
-        assertEquals("v_001.ts", Files.readString(root.resolve("Configured Videos/Film/v_001.ts")));
+        assertEquals("v_001.ts", Files.readString(storageRoot().resolve("Configured Videos/Film/v_001.ts")));
         verify(disk, never()).delete(anyString(), anyString());
         verify(hooks, never()).beforeFileDelete(any());
         verify(hooks, never()).beforeDirectoryDelete(any());
@@ -151,7 +169,7 @@ class HlsMetadataStorageTest {
         sync.synchronizeStorageWithDB("/Configured Videos/Film/segments/");
         assertTrue(matching(m -> m.getPath().equals("/Configured Videos/Film/segments/")).isEmpty());
         assertNotNull(record("/Configured Videos/Film/", "v_001.ts"));
-        assertTrue(Files.exists(root.resolve("Configured Videos/Film/segments/nested.m4s")));
+        assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Film/segments/nested.m4s")));
     }
 
     @Test
@@ -173,7 +191,7 @@ class HlsMetadataStorageTest {
         createProduction();
         for (String name : List.of("new.ts", "new.m4s", "new.mp4", "new.mp3")) {
             var response = manager.save(new MockMultipartFile("file", name, "application/octet-stream", name.getBytes()), "", "/Configured Videos/Film/");
-            assertTrue(Files.exists(root.resolve("Configured Videos/Film/" + name)));
+            assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Film/" + name)));
             assertEquals(name.endsWith("mp4") || name.endsWith("mp3") ? 1 : 0, response.getMetadata().size());
         }
     }
@@ -189,8 +207,8 @@ class HlsMetadataStorageTest {
             }
         }
         manager.saveAndExtractZip(new MockMultipartFile("file", "film.zip", "application/zip", bytes.toByteArray()), "", "/Configured Videos");
-        assertTrue(Files.exists(root.resolve("Configured Videos/Film/video.ts")));
-        assertTrue(Files.exists(root.resolve("Configured Videos/Film/nested/chunk.m4s")));
+        assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Film/video.ts")));
+        assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Film/nested/chunk.m4s")));
         assertFalse(records.values().stream().anyMatch(m -> !m.isDirectory() && Set.of("ts", "m4s").contains(m.getExtension())));
         assertNotNull(record("/Configured Videos/Film/", "master.m3u8"));
         assertNotNull(record("/Configured Videos/Film/", "source.mp4"));
@@ -231,10 +249,10 @@ class HlsMetadataStorageTest {
         Metadata folder = record("/Configured Videos/", "Film");
         assertThrows(IllegalStateException.class, () -> manager.deletePermanently(folder));
         manager.delete(folder);
-        assertTrue(Files.exists(root.resolve("Configured Videos/Film/v_001.ts")));
+        assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Film/v_001.ts")));
         manager.deletePermanently(folder);
-        assertFalse(Files.exists(root.resolve("Configured Videos/Film")));
-        assertTrue(Files.exists(root.resolve("Configured Videos/Other/source.ts")));
+        assertFalse(Files.exists(storageRoot().resolve("Configured Videos/Film")));
+        assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Other/source.ts")));
         assertTrue(matching(m -> m.getPath().startsWith("/Configured Videos/Film/")).isEmpty());
         verify(hooks).beforeDirectoryDelete(folder);
     }
@@ -280,8 +298,8 @@ class HlsMetadataStorageTest {
         }
         List<String> args = command.get();
         assertEquals("ffmpeg", args.get(0));
-        assertEquals(root.resolve("Configured Videos/Film/master.m3u8").toString(), args.get(args.indexOf("-i") + 1));
+        assertEquals(storageRoot().resolve("Configured Videos/Film/master.m3u8").toString(), args.get(args.indexOf("-i") + 1));
         assertFalse(Files.exists(Path.of(args.get(args.size() - 1))));
-        assertTrue(Files.exists(root.resolve("Configured Videos/Film/v_001.ts")));
+        assertTrue(Files.exists(storageRoot().resolve("Configured Videos/Film/v_001.ts")));
     }
 }
