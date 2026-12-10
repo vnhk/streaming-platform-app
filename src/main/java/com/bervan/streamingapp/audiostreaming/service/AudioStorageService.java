@@ -5,6 +5,9 @@ import com.bervan.filestorage.model.Metadata;
 import com.bervan.filestorage.service.FileDBStorageService;
 import com.bervan.filestorage.service.FileDiskStorageService;
 import com.bervan.filestorage.service.FileServiceManager;
+import com.bervan.filestorage.service.FileStorageOwnerService;
+import com.bervan.filestorage.service.StartupMetadataLoader;
+import com.bervan.common.user.User;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.audiostreaming.model.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,22 +41,27 @@ public class AudioStorageService {
     @Value("${audio-streaming.file-storage-relative-path:/Audio Library}")
     private String audioRelativePath;
 
-    private final Map<String, AudioAlbum> albumsById = new ConcurrentHashMap<>();
-    private final Map<String, AudioTrack> tracksById = new ConcurrentHashMap<>();
-    private final Map<String, AudioTrack> tracksByMetadataId = new ConcurrentHashMap<>();
+    private final Map<UUID, OwnerCache> cachesByOwner = new ConcurrentHashMap<>();
+    private final ThreadLocal<User> startupOwner = new ThreadLocal<>();
+    private final FileStorageOwnerService ownerService;
+    private final StartupMetadataLoader startupMetadataLoader;
 
     public AudioStorageService(FileServiceManager fileServiceManager,
                                FileDiskStorageService fileDiskStorageService,
                                FileDBStorageService fileDBStorageService,
                                AudioTagService audioTagService,
                                AudioAiMetadataService aiMetadataService,
-                               AudioCoverCacheService coverCacheService) {
+                               AudioCoverCacheService coverCacheService,
+                               FileStorageOwnerService ownerService,
+                               StartupMetadataLoader startupMetadataLoader) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
         this.audioTagService = audioTagService;
         this.aiMetadataService = aiMetadataService;
         this.coverCacheService = coverCacheService;
+        this.ownerService = ownerService;
+        this.startupMetadataLoader = startupMetadataLoader;
     }
 
     public String getAudioRelativePath() {
@@ -70,7 +78,14 @@ public class AudioStorageService {
     }
 
     public Path getAudioLibraryRoot() {
-        return fileDiskStorageService.getFile(getAudioRelativePath());
+        return fileDiskStorageService.getFile(getAudioRelativePath(), cache().owner.getUsername());
+    }
+
+    private OwnerCache cache() {
+        User owner = startupOwner.get();
+        if (owner == null) owner = ownerService.currentUser();
+        User resolvedOwner = owner;
+        return cachesByOwner.computeIfAbsent(resolvedOwner.getId(), ignored -> new OwnerCache(resolvedOwner));
     }
 
     private String ensureStoragePathEndsWithSlash(String path) {
@@ -143,17 +158,17 @@ public class AudioStorageService {
 
     private void registerTrack(AudioTrack track) {
         if (track == null) return;
-        tracksById.put(track.getId(), track);
+        cache().tracksById.put(track.getId(), track);
         if (track.getMetadataId() != null) {
-            tracksByMetadataId.put(track.getMetadataId(), track);
+            cache().tracksByMetadataId.put(track.getMetadataId(), track);
         }
     }
 
     private void unregisterTrack(AudioTrack track) {
         if (track == null) return;
-        tracksById.remove(track.getId());
+        cache().tracksById.remove(track.getId());
         if (track.getMetadataId() != null) {
-            tracksByMetadataId.remove(track.getMetadataId());
+            cache().tracksByMetadataId.remove(track.getMetadataId());
         }
     }
 
@@ -191,69 +206,123 @@ public class AudioStorageService {
     @PostConstruct
     public void init() {
         try {
-            Path root = getAudioLibraryRoot();
-            if (!Files.exists(root)) {
-                String cleanPath = getAudioRelativePath();
-                if (cleanPath.startsWith("/")) cleanPath = cleanPath.substring(1);
-                fileDiskStorageService.createEmptyDirectory("/", cleanPath);
-            }
             reloadAll();
         } catch (Exception e) {
-            log.error("Failed to initialize AudioStorageService: {}", e.getMessage(), e);
+            log.error("Failed to initialize AudioStorageService; application startup will continue: {}", e.getMessage(), e);
         }
     }
 
     public synchronized void reloadAll() {
-        log.info("Reloading audio library from disk...");
-        albumsById.clear();
-        tracksById.clear();
-        tracksByMetadataId.clear();
-
-        Path root = getAudioLibraryRoot();
-        if (!Files.exists(root) || !Files.isDirectory(root)) {
-            log.warn("Audio library root does not exist: {}", root);
-            return;
+        log.info("Loading audio library metadata from database: {}", getAudioRelativePath());
+        Map<User, List<Metadata>> grouped = startupMetadataLoader.load(getAudioRelativePath());
+        for (Map.Entry<User, List<Metadata>> ownerEntry : grouped.entrySet()) {
+            User owner = ownerEntry.getKey();
+            startupOwner.set(owner);
+            try {
+                OwnerCache ownerCache = cache();
+                ownerCache.albumsById.clear();
+                ownerCache.tracksById.clear();
+                ownerCache.tracksByMetadataId.clear();
+                loadAlbumsFromMetadata(ownerEntry.getValue(), owner);
+                log.info("Loaded audio metadata cache for storage owner {}: {} albums, {} tracks",
+                        owner.getUsername(), ownerCache.albumsById.size(), ownerCache.tracksById.size());
+                coverCacheService.preloadAll(ownerCache.albumsById.values(), this::getCoverFile);
+            } catch (Exception e) {
+                log.error("Failed to load audio metadata for storage owner {}; continuing: {}",
+                        owner.getUsername(), e.getMessage(), e);
+            } finally {
+                startupOwner.remove();
+            }
         }
+    }
 
-        String rootStoragePath = ensureStoragePathEndsWithSlash(getAudioRelativePath());
-
-        try (var artistDirs = Files.list(root)) {
-            artistDirs.filter(Files::isDirectory).forEach(artistPath -> {
-                String artistDirName = artistPath.getFileName().toString();
-                if (artistDirName.startsWith(".")) return;
-                ensureDirectoryMetadata(rootStoragePath, artistDirName);
-
-                String artistStoragePath = getStoragePathForArtist(artistDirName);
-
-                try (var albumDirs = Files.list(artistPath)) {
-                    albumDirs.filter(Files::isDirectory).forEach(albumPath -> {
-                        String albumDirName = albumPath.getFileName().toString();
-                        if (albumDirName.startsWith(".")) return;
-                        ensureDirectoryMetadata(artistStoragePath, albumDirName);
-
+    private void loadAlbumsFromMetadata(List<Metadata> records, User owner) {
+        String rootPath = ensureStoragePathEndsWithSlash(getAudioRelativePath());
+        List<Metadata> artists = records.stream().filter(Metadata::isDirectory)
+                .filter(metadata -> rootPath.equals(metadata.getPath())).toList();
+        for (Metadata artist : artists) {
+            String artistPath = ensureStoragePathEndsWithSlash(rootPath + artist.getFilename());
+            for (Metadata albumDirectory : records) {
+                if (!albumDirectory.isDirectory() || !artistPath.equals(albumDirectory.getPath())) continue;
+                String albumPath = ensureStoragePathEndsWithSlash(artistPath + albumDirectory.getFilename());
+                List<Metadata> trackMetadata = records.stream().filter(metadata -> !metadata.isDirectory())
+                        .filter(metadata -> albumPath.equals(metadata.getPath()))
+                        .filter(metadata -> isAudioFile(metadata.getFilename())).toList();
+                try {
+                    List<AudioTrack> tracks = new ArrayList<>();
+                    int defaultTrackNumber = 1;
+                    for (Metadata trackMetadataItem : trackMetadata) {
+                        Path trackFile = fileDiskStorageService.getFile(
+                                trackMetadataItem.getPath() + trackMetadataItem.getFilename(), owner.getUsername());
+                        AudioTagService.TagInfo tags = audioTagService.readTags(trackFile.toFile());
+                        List<String> genres = AudioTagService.parseGenres(tags.genre());
+                        if (genres.isEmpty()) genres = new ArrayList<>(List.of("Unknown"));
+                        String relativePath = getAudioLibraryRoot().relativize(trackFile).toString();
+                        AudioTrack track = AudioTrack.builder()
+                                .id(UUID.nameUUIDFromBytes((owner.getUsername() + "/" + relativePath).getBytes(StandardCharsets.UTF_8)).toString())
+                                .metadataId(trackMetadataItem.getId().toString())
+                                .title(tags.title() != null ? tags.title() : cleanFilename(trackMetadataItem.getFilename()))
+                                .artist(tags.artist() != null ? tags.artist() : artist.getFilename())
+                                .artists(List.of(tags.artist() != null ? tags.artist() : artist.getFilename()))
+                                .album(tags.album() != null ? tags.album() : cleanAlbumTitle(albumDirectory.getFilename()))
+                                .albumArtist(artist.getFilename())
+                                .trackNumber(tags.trackNumber() != null ? tags.trackNumber() : defaultTrackNumber++)
+                                .discNumber(1).durationSeconds(tags.durationSeconds() != null ? tags.durationSeconds() : 0.0)
+                                .year(tags.year()).genre(AudioTagService.formatGenresForTag(genres)).genres(genres)
+                                .filename(trackMetadataItem.getFilename()).relativePath(relativePath)
+                                .fileSize(trackMetadataItem.getFileSize() != null ? trackMetadataItem.getFileSize() : 0L)
+                                .format(getFileExtension(trackMetadataItem.getFilename())).bitrate(tags.bitrate()).build();
+                        tracks.add(track);
+                        registerTrack(track);
+                    }
+                    tracks.sort(Comparator.comparing(track -> track.getTrackNumber() != null ? track.getTrackNumber() : 999));
+                    String relativeAlbumPath = getAudioLibraryRoot().relativize(
+                            fileDiskStorageService.getFile(albumPath, owner.getUsername())).toString();
+                    String cover = records.stream().filter(metadata -> albumPath.equals(metadata.getPath()))
+                            .filter(metadata -> Set.of("cover.jpg", "cover.png", "folder.jpg", "folder.png").contains(metadata.getFilename().toLowerCase()))
+                            .map(Metadata::getFilename).findFirst().orElse(null);
+                    AudioAlbum savedAlbum = null;
+                    Metadata albumJson = records.stream().filter(metadata -> albumPath.equals(metadata.getPath()))
+                            .filter(metadata -> "album.json".equalsIgnoreCase(metadata.getFilename())).findFirst().orElse(null);
+                    if (albumJson != null) {
                         try {
-                            AudioAlbum album = loadOrScanAlbum(albumPath, artistDirName);
-                            if (album != null) {
-                                albumsById.put(album.getId(), album);
-                                for (AudioTrack track : album.getTracks()) {
-                                    registerTrack(track);
-                                }
-                            }
+                            Path albumJsonPath = fileDiskStorageService.getFile(
+                                    albumJson.getPath() + albumJson.getFilename(), owner.getUsername());
+                            savedAlbum = objectMapper.readValue(Files.readString(albumJsonPath, StandardCharsets.UTF_8), AudioAlbum.class);
                         } catch (Exception e) {
-                            log.error("Error loading album from {}: {}", albumPath, e.getMessage(), e);
+                            log.error("Could not read album metadata {} for storage owner {}: {}", albumJson.getId(),
+                                    owner.getUsername(), e.getMessage(), e);
                         }
-                    });
+                    }
+                    Integer year = parseYearFromDir(albumDirectory.getFilename());
+                    String albumId = UUID.nameUUIDFromBytes((owner.getUsername() + "/" + relativeAlbumPath).getBytes(StandardCharsets.UTF_8)).toString();
+                    AudioAlbum album = AudioAlbum.builder().id(albumId)
+                            .title(savedAlbum != null && savedAlbum.getTitle() != null ? savedAlbum.getTitle() : cleanAlbumTitle(albumDirectory.getFilename()))
+                            .artist(artist.getFilename()).artists(List.of(artist.getFilename()))
+                            .releaseYear(savedAlbum != null && savedAlbum.getReleaseYear() != null ? savedAlbum.getReleaseYear() : year)
+                            .genres(savedAlbum != null && savedAlbum.getGenres() != null && !savedAlbum.getGenres().isEmpty()
+                                    ? savedAlbum.getGenres() : List.of("Unknown"))
+                            .description(savedAlbum != null && savedAlbum.getDescription() != null ? savedAlbum.getDescription() : "")
+                            .coverFilename(cover).hasCover(cover != null)
+                            .folderPath(relativeAlbumPath).tracks(tracks).trackCount(tracks.size())
+                            .totalDurationSeconds(tracks.stream().mapToDouble(track -> track.getDurationSeconds() == null ? 0 : track.getDurationSeconds()).sum())
+                            .isSingle(savedAlbum != null ? savedAlbum.isSingle() : albumDirectory.getFilename().toLowerCase().startsWith("single")).build();
+                    ownerCachePut(album);
                 } catch (Exception e) {
-                    log.error("Error reading albums in artist folder {}: {}", artistPath, e.getMessage(), e);
+                    log.error("Skipping audio album metadata {}{} for owner {}: {}", albumPath,
+                            albumDirectory.getFilename(), owner.getUsername(), e.getMessage(), e);
                 }
-            });
-        } catch (Exception e) {
-            log.error("Error reading audio library root: {}", e.getMessage(), e);
+            }
         }
+    }
 
-        log.info("Loaded {} albums and {} tracks into memory.", albumsById.size(), tracksById.size());
-        coverCacheService.clear();
-        coverCacheService.preloadAll(albumsById.values(), this::getCoverFile);
+    private boolean isAudioFile(String filename) {
+        String extension = getFileExtension(filename).toLowerCase(Locale.ROOT);
+        return Set.of("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma").contains(extension);
+    }
+
+    private void ownerCachePut(AudioAlbum album) {
+        cache().albumsById.put(album.getId(), album);
     }
 
     private AudioAlbum loadOrScanAlbum(Path albumPath, String artistDirName) throws IOException {
@@ -576,7 +645,7 @@ public class AudioStorageService {
         saveAlbumJson(album, albumDir);
         generateM3u8Playlist(album, albumDir);
 
-        albumsById.put(album.getId(), album);
+        cache().albumsById.put(album.getId(), album);
         log.info("Created new album [{}] at {}", title, albumDir);
         return album;
     }
@@ -594,7 +663,7 @@ public class AudioStorageService {
 
     public synchronized AudioTrack addTrack(String albumId, MultipartFile file, String overrideTitle,
                                            String overrideArtist, Integer overrideTrackNum, List<String> overrideGenres) throws Exception {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) {
             throw new IllegalArgumentException("Album not found with ID: " + albumId);
         }
@@ -695,7 +764,7 @@ public class AudioStorageService {
     }
 
     public synchronized AudioAlbum updateAlbum(String albumId, UpdateAlbumRequest request) throws IOException {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         Path oldAlbumDir = getAudioLibraryRoot().resolve(album.getFolderPath());
@@ -813,13 +882,13 @@ public class AudioStorageService {
         saveAlbumJson(album, newAlbumDir);
         generateM3u8Playlist(album, newAlbumDir);
 
-        albumsById.put(album.getId(), album);
+        cache().albumsById.put(album.getId(), album);
         log.info("Updated album metadata and cascaded ID3 tags to all tracks for album [{}]", newTitle);
         return album;
     }
 
     public synchronized AudioAlbum aiEnrichAlbum(String albumId) {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         List<String> filenames = album.getTracks().stream().map(AudioTrack::getFilename).toList();
@@ -925,7 +994,7 @@ public class AudioStorageService {
     }
 
     public synchronized AudioTrack aiEnrichTrack(String albumId, String trackId) {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         AudioTrack track = album.getTracks().stream()
@@ -978,7 +1047,7 @@ public class AudioStorageService {
     }
 
     public synchronized AudioTrack updateTrack(String albumId, String trackId, UpdateTrackRequest request) {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         AudioTrack track = album.getTracks().stream()
@@ -1051,7 +1120,7 @@ public class AudioStorageService {
     }
 
     public synchronized void deleteTrack(String albumId, String trackId) throws IOException {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         AudioTrack track = album.getTracks().stream()
@@ -1087,7 +1156,7 @@ public class AudioStorageService {
     }
 
     public synchronized void deleteAlbum(String albumId) throws IOException {
-        AudioAlbum album = albumsById.remove(albumId);
+        AudioAlbum album = cache().albumsById.remove(albumId);
         if (album != null) {
             coverCacheService.evictCover(albumId);
             for (AudioTrack track : album.getTracks()) {
@@ -1140,7 +1209,7 @@ public class AudioStorageService {
     }
 
     public synchronized void synchronizeTags(String albumId) {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         Path albumDir = getAudioLibraryRoot().resolve(album.getFolderPath());
@@ -1173,7 +1242,7 @@ public class AudioStorageService {
     }
 
     public synchronized void updateCover(String albumId, MultipartFile coverFile) throws IOException {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null) throw new IllegalArgumentException("Album not found: " + albumId);
 
         Path albumDir = getAudioLibraryRoot().resolve(album.getFolderPath());
@@ -1195,7 +1264,7 @@ public class AudioStorageService {
     }
 
     public File getTrackFile(String trackId) {
-        AudioTrack track = tracksById.get(trackId);
+        AudioTrack track = cache().tracksById.get(trackId);
         if (track == null) return null;
         String relativePath = track.getRelativePath().replace('\\', '/');
         if (!relativePath.startsWith("/")) {
@@ -1207,7 +1276,7 @@ public class AudioStorageService {
     }
 
     public File getCoverFile(String albumId) {
-        AudioAlbum album = albumsById.get(albumId);
+        AudioAlbum album = cache().albumsById.get(albumId);
         if (album == null || !album.isHasCover() || album.getCoverFilename() == null) return null;
         String folderPath = album.getFolderPath().replace('\\', '/');
         if (!folderPath.startsWith("/")) {
@@ -1219,31 +1288,38 @@ public class AudioStorageService {
     }
 
     public List<AudioAlbum> getAllAlbums() {
-        return new ArrayList<>(albumsById.values());
+        return new ArrayList<>(cache().albumsById.values());
     }
 
     public Optional<AudioAlbum> getAlbumById(String id) {
-        return Optional.ofNullable(albumsById.get(id));
+        return Optional.ofNullable(cache().albumsById.get(id));
     }
 
     public Optional<AudioTrack> getTrackById(String id) {
-        return Optional.ofNullable(tracksById.get(id));
+        return Optional.ofNullable(cache().tracksById.get(id));
     }
 
     public AudioTrack getTrackByMetadataId(String metadataId) {
+        return getTrackByMetadataId(ownerService.currentUser().getId(), metadataId);
+    }
+
+    public AudioTrack getTrackByMetadataId(UUID ownerId, String metadataId) {
         if (metadataId == null || metadataId.isBlank()) return null;
-        AudioTrack track = tracksByMetadataId.get(metadataId);
+        OwnerCache ownerCache = cachesByOwner.get(ownerId);
+        if (ownerCache == null) return null;
+        AudioTrack track = ownerCache.tracksByMetadataId.get(metadataId);
         if (track == null) {
-            track = tracksById.values().stream()
+            track = ownerCache.tracksById.values().stream()
                     .filter(t -> metadataId.equals(t.getMetadataId()))
                     .findFirst()
                     .orElse(null);
             if (track != null) {
-                tracksByMetadataId.put(metadataId, track);
+                ownerCache.tracksByMetadataId.put(metadataId, track);
             }
         }
         if (track != null) {
-            File f = getTrackFile(track.getId());
+            Path filePath = fileDiskStorageService.getFile(getAudioRelativePath() + "/" + track.getRelativePath(), ownerCache.owner.getUsername());
+            File f = filePath.toFile();
             if (f != null && f.exists()) {
                 return track;
             }
@@ -1252,14 +1328,14 @@ public class AudioStorageService {
     }
 
     public List<AudioTrack> getAllTracks() {
-        return new ArrayList<>(tracksById.values());
+        return new ArrayList<>(cache().tracksById.values());
     }
 
     public AudioLibrarySummary getLibrarySummary(String query, String genre, String artist, Integer year) {
         if (ensureRootDirectoryMetadataForCurrentUser()) {
             reloadAll();
         }
-        List<AudioAlbum> filtered = albumsById.values().stream()
+        List<AudioAlbum> filtered = cache().albumsById.values().stream()
                 .filter(a -> {
                     if (query != null && !query.isBlank()) {
                         String q = query.trim().toLowerCase();
@@ -1295,7 +1371,7 @@ public class AudioStorageService {
                 .collect(Collectors.toList());
 
         Set<String> distinctGenres = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        for (AudioAlbum a : albumsById.values()) {
+        for (AudioAlbum a : cache().albumsById.values()) {
             if (a.getGenres() != null) {
                 distinctGenres.addAll(a.getGenres());
             }
@@ -1307,18 +1383,18 @@ public class AudioStorageService {
         }
         distinctGenres.removeIf(String::isBlank);
 
-        Set<String> distinctArtists = albumsById.values().stream()
+        Set<String> distinctArtists = cache().albumsById.values().stream()
                 .map(AudioAlbum::getArtist)
                 .filter(ar -> ar != null && !ar.isBlank())
                 .collect(Collectors.toCollection(TreeSet::new));
 
-        int totalTracks = albumsById.values().stream().mapToInt(AudioAlbum::getTrackCount).sum();
-        double totalDuration = albumsById.values().stream()
+        int totalTracks = cache().albumsById.values().stream().mapToInt(AudioAlbum::getTrackCount).sum();
+        double totalDuration = cache().albumsById.values().stream()
                 .mapToDouble(a -> a.getTotalDurationSeconds() != null ? a.getTotalDurationSeconds() : 0.0)
                 .sum();
 
         return AudioLibrarySummary.builder()
-                .totalAlbums(albumsById.size())
+                .totalAlbums(cache().albumsById.size())
                 .totalTracks(totalTracks)
                 .totalArtists(distinctArtists.size())
                 .totalDurationSeconds(totalDuration)
@@ -1388,6 +1464,17 @@ public class AudioStorageService {
             stream.sorted(Comparator.reverseOrder())
                     .map(Path::toFile)
                     .forEach(File::delete);
+        }
+    }
+
+    private static final class OwnerCache {
+        private final User owner;
+        private final Map<String, AudioAlbum> albumsById = new ConcurrentHashMap<>();
+        private final Map<String, AudioTrack> tracksById = new ConcurrentHashMap<>();
+        private final Map<String, AudioTrack> tracksByMetadataId = new ConcurrentHashMap<>();
+
+        private OwnerCache(User owner) {
+            this.owner = owner;
         }
     }
 }

@@ -7,6 +7,7 @@ import com.bervan.filestorage.model.UploadResponse;
 import com.bervan.filestorage.service.FileDBStorageService;
 import com.bervan.filestorage.service.FileDiskStorageService;
 import com.bervan.filestorage.service.FileServiceManager;
+import com.bervan.filestorage.service.FileStorageOwnerService;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.VideoManager;
 import com.bervan.streamingapp.config.structure.BaseRootProductionStructure;
@@ -41,6 +42,7 @@ public class StreamingConfigLoader {
     private final FileDiskStorageService fileDiskStorageService;
     private final FileDBStorageService fileDBStorageService;
     private final VideoManager videoManager;
+    private final FileStorageOwnerService ownerService;
     private final OpenAIService openAIService;
 
     @Value("${openai.api.key:}")
@@ -49,11 +51,13 @@ public class StreamingConfigLoader {
     public StreamingConfigLoader(FileServiceManager fileServiceManager,
                                  FileDiskStorageService fileDiskStorageService,
                                  FileDBStorageService fileDBStorageService,
-                                 VideoManager videoManager) {
+                                 VideoManager videoManager,
+                                 FileStorageOwnerService ownerService) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
         this.videoManager = videoManager;
+        this.ownerService = ownerService;
         this.openAIService = new OpenAIService(
                 "You are a helpful assistant that generates movie and TV series metadata in JSON format. " +
                         "Provide accurate information based on the title given."
@@ -61,21 +65,30 @@ public class StreamingConfigLoader {
     }
 
     public Map<String, ProductionData> loadProductionData() {
-        Map<String, ProductionData> result = new HashMap<>();
-        log.info("Loading all productions");
+        OwnerScopedProductionMap result = new OwnerScopedProductionMap(ownerService);
+        log.info("Loading production metadata for all storage owners");
         long start = System.currentTimeMillis();
-        Map<Metadata, MetadataByPathAndType> allProductions = loadAllProductionsMetadata();
-
-        for (Map.Entry<Metadata, MetadataByPathAndType> productionEntry : allProductions.entrySet()) {
-            ProductionData productionData = buildProductionData(productionEntry.getKey(), productionEntry.getValue());
-            if (productionData != null && productionData.getProductionName() != null) {
-                result.put(productionData.getProductionName(), productionData);
+        for (Map.Entry<UUID, List<Metadata>> ownerEntry : videoManager.getStartupMetadataByOwner().entrySet()) {
+            Map<String, ProductionData> ownerProductions = new HashMap<>();
+            for (Metadata productionFolder : ownerEntry.getValue()) {
+                if (!productionFolder.isDirectory() || !Objects.equals(productionFolder.getPath(), videoManager.getAppFolder() + File.separator)) continue;
+                try {
+                    ProductionData productionData = buildProductionData(productionFolder,
+                            videoManager.loadVideoDirectoryContent(productionFolder), true);
+                    if (productionData != null && productionData.getProductionName() != null) {
+                        ownerProductions.put(productionData.getProductionName(), productionData);
+                    }
+                } catch (Exception e) {
+                    log.error("Skipping production metadata {} for storage owner {}: {}", productionFolder.getId(),
+                            ownerEntry.getKey(), e.getMessage(), e);
+                }
             }
+            result.putAllForOwner(ownerEntry.getKey(), ownerProductions);
+            log.info("Loaded {} productions for storage owner {}", ownerProductions.size(), ownerEntry.getKey());
         }
 
         long end = System.currentTimeMillis();
         log.info("Loading all productions finished in {} ms", end - start);
-        log.info("Loaded Productions: [{}]", String.join(", ", result.keySet()));
         return result;
     }
 
@@ -86,6 +99,10 @@ public class StreamingConfigLoader {
     }
 
     public ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders) {
+        return buildProductionData(mainFolder, productionFolders, false);
+    }
+
+    private ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders, boolean startupReadOnly) {
         ProductionData productionData = new ProductionData();
         productionData.setMainFolder(mainFolder);
         String mainFolderPath = (mainFolder.getPath() + mainFolder.getFilename() + File.separator).trim();
@@ -112,12 +129,16 @@ public class StreamingConfigLoader {
                 productionDetails = objectMapper.readValue(jsonString, ProductionDetails.class);
                 productionData.setProductionName(productionDetails.getName());
                 productionData.setProductionDetails(productionDetails);
-                cleanDuplicateDetailsFiles(mainFolderPath);
+                if (!startupReadOnly) cleanDuplicateDetailsFiles(mainFolderPath);
             } catch (Exception e) {
                 log.error("Error parsing JSON to ProductionDetails", e);
                 return null;
             }
         } else {
+            if (startupReadOnly) {
+                log.error("Skipping production {}: details.json metadata is missing", mainFolderPath);
+                return null;
+            }
             // Check if details.json exists physically on disk before asking AI
             try {
                 Path diskDetailsFile = fileDiskStorageService.getFile(mainFolderPath + "details.json");
@@ -161,7 +182,7 @@ public class StreamingConfigLoader {
             }
         }
 
-        loadMainPosterSrc(productionFolders, mainFolderPath, productionData);
+        loadMainPosterSrc(productionFolders, mainFolderPath, productionData, startupReadOnly);
         loadProductionStructure(productionData, productionFolders);
 
         return productionData;
@@ -531,7 +552,8 @@ public class StreamingConfigLoader {
         return subtitlesMap;
     }
 
-    private void loadMainPosterSrc(MetadataByPathAndType productionFolders, String mainFolderPath, ProductionData productionData) {
+    private void loadMainPosterSrc(MetadataByPathAndType productionFolders, String mainFolderPath,
+                                   ProductionData productionData, boolean startupReadOnly) {
         Map<ProductionFileType, List<Metadata>> mainFolderFiles = productionFolders.get(mainFolderPath);
         if (mainFolderFiles == null) return;
         List<Metadata> mainFolderPoster = mainFolderFiles.get(ProductionFileType.POSTER);
@@ -549,6 +571,7 @@ public class StreamingConfigLoader {
                 log.error("Error converting poster to base64", e);
             }
         } else {
+            if (startupReadOnly) return;
             // Check if poster.jpg or poster.png exists physically on disk
             try {
                 Path diskJpg = fileDiskStorageService.getFile(mainFolderPath + "poster.jpg");

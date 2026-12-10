@@ -5,6 +5,9 @@ import com.bervan.filestorage.model.Metadata;
 import com.bervan.filestorage.service.FileDBStorageService;
 import com.bervan.filestorage.service.FileDiskStorageService;
 import com.bervan.filestorage.service.FileServiceManager;
+import com.bervan.filestorage.service.FileStorageOwnerService;
+import com.bervan.filestorage.service.StartupMetadataLoader;
+import com.bervan.common.user.User;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.audiostreaming.model.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,16 +34,22 @@ public class AudioPlaylistService {
     private final FileDBStorageService fileDBStorageService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    private final Map<String, AudioPlaylist> playlistsById = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<String, AudioPlaylist>> playlistsByOwner = new ConcurrentHashMap<>();
+    private final FileStorageOwnerService ownerService;
+    private final StartupMetadataLoader startupMetadataLoader;
 
     public AudioPlaylistService(AudioStorageService storageService,
                                 FileServiceManager fileServiceManager,
                                 FileDiskStorageService fileDiskStorageService,
-                                FileDBStorageService fileDBStorageService) {
+                                FileDBStorageService fileDBStorageService,
+                                FileStorageOwnerService ownerService,
+                                StartupMetadataLoader startupMetadataLoader) {
         this.storageService = storageService;
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
+        this.ownerService = ownerService;
+        this.startupMetadataLoader = startupMetadataLoader;
     }
 
     public String getPlaylistsStoragePath() {
@@ -53,13 +62,21 @@ public class AudioPlaylistService {
     }
 
     public Path getPlaylistsDirectory() {
-        return fileDiskStorageService.getFile(getPlaylistsStoragePath());
+        return fileDiskStorageService.getFile(getPlaylistsStoragePath(), ownerService.currentUser().getUsername());
+    }
+
+    private Map<String, AudioPlaylist> playlists() {
+        UUID ownerId = ownerService.currentUser().getId();
+        return playlistsByOwner.computeIfAbsent(ownerId, ignored -> new ConcurrentHashMap<>());
     }
 
     @PostConstruct
     public void init() {
-        ensurePlaylistsDirectoryExistsOnDisk();
-        reloadPlaylists();
+        try {
+            reloadPlaylists();
+        } catch (Exception e) {
+            log.error("Failed to load audio playlists at startup; application startup will continue: {}", e.getMessage(), e);
+        }
     }
 
     private void ensurePlaylistsDirectoryExistsOnDisk() {
@@ -93,33 +110,31 @@ public class AudioPlaylistService {
     }
 
     public synchronized void reloadPlaylists() {
-        playlistsById.clear();
-        Path dir = getPlaylistsDirectory();
-        if (!Files.exists(dir) || !Files.isDirectory(dir)) {
-            return;
-        }
-
-        try (var stream = Files.list(dir)) {
-            stream.filter(p -> p.getFileName().toString().endsWith(".json")).forEach(p -> {
+        Map<User, List<Metadata>> metadataByOwner = startupMetadataLoader.load(getPlaylistsStoragePath());
+        for (Map.Entry<User, List<Metadata>> ownerEntry : metadataByOwner.entrySet()) {
+            User owner = ownerEntry.getKey();
+            Map<String, AudioPlaylist> ownerPlaylists = playlistsByOwner.computeIfAbsent(owner.getId(), ignored -> new ConcurrentHashMap<>());
+            ownerPlaylists.clear();
+            for (Metadata metadata : ownerEntry.getValue()) {
+                if (metadata.isDirectory() || !metadata.getFilename().toLowerCase(Locale.ROOT).endsWith(".json")) continue;
                 try {
-                    String json = Files.readString(p, StandardCharsets.UTF_8);
-                    AudioPlaylist playlist = objectMapper.readValue(json, AudioPlaylist.class);
+                    Path file = fileDiskStorageService.getFile(metadata.getPath() + metadata.getFilename(), owner.getUsername());
+                    AudioPlaylist playlist = objectMapper.readValue(Files.readString(file, StandardCharsets.UTF_8), AudioPlaylist.class);
                     if (playlist != null && playlist.getId() != null) {
-                        resolvePlaylistTracks(playlist);
-                        playlistsById.put(playlist.getId(), playlist);
+                        resolvePlaylistTracks(playlist, owner.getId());
+                        ownerPlaylists.put(playlist.getId(), playlist);
                     }
                 } catch (Exception e) {
-                    log.error("Failed to load playlist file {}: {}", p, e.getMessage());
+                    log.error("Skipping playlist metadata {} for storage owner {}: {}", metadata.getId(),
+                            owner.getUsername(), e.getMessage(), e);
                 }
-            });
-        } catch (Exception e) {
-            log.error("Failed to read playlists directory: {}", e.getMessage(), e);
+            }
+            log.info("Loaded {} playlists for storage owner {}", ownerPlaylists.size(), owner.getUsername());
         }
-        log.info("Loaded {} custom playlists from disk.", playlistsById.size());
     }
 
     public List<AudioPlaylist> getAllPlaylists() {
-        List<AudioPlaylist> list = new ArrayList<>(playlistsById.values());
+        List<AudioPlaylist> list = new ArrayList<>(playlists().values());
         for (AudioPlaylist p : list) {
             resolvePlaylistTracks(p);
         }
@@ -128,7 +143,7 @@ public class AudioPlaylistService {
     }
 
     public Optional<AudioPlaylist> getPlaylistById(String id) {
-        AudioPlaylist playlist = playlistsById.get(id);
+        AudioPlaylist playlist = playlists().get(id);
         if (playlist != null) {
             resolvePlaylistTracks(playlist);
             return Optional.of(playlist);
@@ -144,7 +159,7 @@ public class AudioPlaylistService {
                 : UUID.randomUUID().toString();
 
         String now = LocalDateTime.now().toString();
-        AudioPlaylist existing = playlistsById.get(id);
+        AudioPlaylist existing = playlists().get(id);
         String createdAt = existing != null && existing.getCreatedAt() != null ? existing.getCreatedAt() : now;
 
         List<String> metadataIds = request.getTrackMetadataIds() != null
@@ -176,13 +191,13 @@ public class AudioPlaylistService {
 
         saveOrUpdatePlaylistFile(filename, jsonBytes, "Audio playlist: " + playlist.getName(), storagePath, dir);
 
-        playlistsById.put(playlist.getId(), playlist);
+        playlists().put(playlist.getId(), playlist);
         log.info("Saved playlist [{}] with {} tracks.", playlist.getName(), playlist.getTrackCount());
         return playlist;
     }
 
     public synchronized void deletePlaylist(String id) throws IOException {
-        AudioPlaylist removed = playlistsById.remove(id);
+        AudioPlaylist removed = playlists().remove(id);
         if (removed != null) {
             String filename = "playlist_" + id + ".json";
             String storagePath = getPlaylistsStoragePath();
@@ -222,10 +237,14 @@ public class AudioPlaylistService {
     }
 
     private void resolvePlaylistTracks(AudioPlaylist playlist) {
+        resolvePlaylistTracks(playlist, ownerService.currentUser().getId());
+    }
+
+    private void resolvePlaylistTracks(AudioPlaylist playlist, UUID ownerId) {
         List<AudioTrack> validTracks = new ArrayList<>();
         if (playlist.getTrackMetadataIds() != null) {
             for (String metaId : playlist.getTrackMetadataIds()) {
-                AudioTrack track = storageService.getTrackByMetadataId(metaId);
+                AudioTrack track = storageService.getTrackByMetadataId(ownerId, metaId);
                 if (track != null) {
                     validTracks.add(track);
                 }

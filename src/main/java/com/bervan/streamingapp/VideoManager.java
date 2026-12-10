@@ -7,6 +7,7 @@ import com.bervan.common.search.model.SearchOperation;
 import com.bervan.common.search.model.SearchResponse;
 import com.bervan.filestorage.model.Metadata;
 import com.bervan.filestorage.service.FileServiceManager;
+import com.bervan.filestorage.service.StartupMetadataLoader;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.config.MetadataByPathAndType;
 import com.bervan.streamingapp.config.ProductionData;
@@ -55,19 +56,27 @@ public class VideoManager {
     private final List<String> supportedExtensions = Arrays.asList("mp4");
     private final SearchService searchService;
     private final FileServiceManager fileServiceManager;
+    private final StartupMetadataLoader startupMetadataLoader;
+    private volatile Map<UUID, List<Metadata>> startupMetadataByOwner = Map.of();
     @Value("${file.service.storage.folder.main}")
     public String pathToFileStorage;
     @Value("${streaming-platform.file-storage-relative-path:/Streaming Platform}")
     private String appFolder;
 
-    public VideoManager(WatchDetailsRepository watchDetailsRepository, SearchService searchService, FileServiceManager fileServiceManager) {
+    public VideoManager(WatchDetailsRepository watchDetailsRepository, SearchService searchService, FileServiceManager fileServiceManager,
+                        StartupMetadataLoader startupMetadataLoader) {
         this.watchDetailsRepository = watchDetailsRepository;
         this.searchService = searchService;
         this.fileServiceManager = fileServiceManager;
+        this.startupMetadataLoader = startupMetadataLoader;
     }
 
     public String getAppFolder() {
         return appFolder;
+    }
+
+    public Map<UUID, List<Metadata>> getStartupMetadataByOwner() {
+        return startupMetadataByOwner;
     }
 
     private static void putIf(ProductionFileType key, Map<ProductionFileType, List<Metadata>> result, Metadata file) {
@@ -80,21 +89,13 @@ public class VideoManager {
     @PostConstruct
     public void init() {
         try {
-            String folderName = appFolder != null && !appFolder.isBlank() && !appFolder.startsWith("${")
-                    ? appFolder.trim() : "Streaming Platform";
-            if (folderName.startsWith("/")) folderName = folderName.substring(1);
-            while (folderName.endsWith("/")) folderName = folderName.substring(0, folderName.length() - 1);
-
-            final String targetName = folderName;
-            boolean existsInDb = fileServiceManager.loadByPath("/").stream()
-                    .anyMatch(m -> m.isDirectory() && targetName.equalsIgnoreCase(m.getFilename()));
-
-            if (!existsInDb) {
-                fileServiceManager.createEmptyDirectory("/", targetName);
-                log.info("Initialized root Streaming Platform directory in DB and storage: {}", targetName);
-            }
+            Map<com.bervan.common.user.User, List<Metadata>> loaded = startupMetadataLoader.load(appFolder);
+            Map<UUID, List<Metadata>> byOwner = new LinkedHashMap<>();
+            loaded.forEach((owner, records) -> byOwner.put(owner.getId(), List.copyOf(records)));
+            startupMetadataByOwner = Collections.unmodifiableMap(byOwner);
+            log.info("Cached streaming metadata for {} storage owner(s)", startupMetadataByOwner.size());
         } catch (Exception e) {
-            log.warn("Could not ensure streaming platform root directory: {}", e.getMessage());
+            log.error("Could not load streaming metadata at startup; application will continue: {}", e.getMessage(), e);
         }
     }
 
@@ -143,16 +144,12 @@ public class VideoManager {
     }
 
     public List<Metadata> loadVideosMainDirectories() {
-        SearchRequest searchRequest = new SearchRequest();
-        searchRequest.addCriterion("G1", Metadata.class, "path",
-                SearchOperation.EQUALS_OPERATION, appFolder + File.separator);
-        searchRequest.addCriterion("G1", Metadata.class, "isDirectory",
-                SearchOperation.EQUALS_OPERATION, true);
-
-        SearchQueryOption options = new SearchQueryOption(Metadata.class);
-        options.setSortField("filename");
-        options.setPageSize(Integer.MAX_VALUE);
-        return searchService.<Metadata>search(searchRequest, options).getResultList();
+        String root = appFolder.endsWith("/") ? appFolder : appFolder + "/";
+        return startupMetadataByOwner.values().stream().flatMap(Collection::stream)
+                .filter(Metadata::isDirectory)
+                .filter(metadata -> root.equals(metadata.getPath()))
+                .sorted(Comparator.comparing(Metadata::getFilename, String.CASE_INSENSITIVE_ORDER))
+                .toList();
     }
 
     public Optional<Metadata> loadVideoMainDirectory(String folderName) {
@@ -202,16 +199,11 @@ public class VideoManager {
     }
 
     public MetadataByPathAndType loadVideoDirectoryContent(Metadata directory) {
-        SearchRequest searchRequest = new SearchRequest();
-        searchRequest.addCriterion("G1", Metadata.class, "path",
-                SearchOperation.LIKE_OPERATION, directory.getPath() + directory.getFilename() + File.separator + "%");
-
-        SearchQueryOption options = new SearchQueryOption(Metadata.class);
-        options.setSortField("filename");
-        options.setPageSize(100000000);
-
-        SearchResponse<Metadata> response = searchService.search(searchRequest, options);
-        List<Metadata> files = response.getResultList();
+        String itemPrefix = directory.getPath() + directory.getFilename() + "/";
+        UUID ownerId = directory.getStorageOwner() == null ? null : directory.getStorageOwner().getId();
+        List<Metadata> files = ownerId == null ? List.of() : startupMetadataByOwner.getOrDefault(ownerId, List.of()).stream()
+                .filter(file -> file.getPath() != null && file.getPath().startsWith(itemPrefix))
+                .toList();
 
         Map<ProductionFileType, List<Metadata>> result = new HashMap<>();
         for (Metadata file : files) {

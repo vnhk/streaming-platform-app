@@ -219,7 +219,8 @@ Audio Library/
 ```
 
 ### Key Services
-- `AudioStorageService` - Filesystem scanning, `album.json` management, `playlist.m3u8` auto-generation, tag mismatch detection (`hasTagMismatch`), cascade updates (renaming album/artist updates physical directories and MP3 tags across all tracks).
+- `AudioStorageService` - Owner-scoped audio metadata cache, ID3 tag reads, `album.json` data, playlist generation, tag mismatch detection, and audio library changes.
+- Startup audio discovery reads Metadata in pages grouped by `storageOwner`; ID3 tags and album content are read from each owner's physical root. The in-memory audio and playlist caches are owner-scoped. Startup reload is read-only.
 - `AudioTagService` - Reads and writes ID3v1/ID3v2 tags safely using `mp3agic`.
 - `AudioAiMetadataService` - GPT-4o-mini enrichment for album release year, genres, description, and track list suggestion with fallback defaults.
 - `AudioExportImportService` - Streams album ZIP, full library ZIP, master M3U8 playlist, and handles ZIP uploads with auto-extraction and tag detection.
@@ -237,6 +238,7 @@ Audio Library/
 - Directory metadata, all playlists, subtitles, MP4, MP3, posters, and other files remain tracked. Synchronizing an existing library removes only excluded database records and leaves disk files untouched.
 - The file browser displays the extension notice throughout the configured streaming root, including directories without HLS.
 - HLS streaming and download-and-convert resolve physical files from the retained folder metadata. FFmpeg reads the disk playlist and segments directly; it does not require segment records.
+- Streaming production discovery uses the shared startup metadata loader with no owner-access filter and caches metadata by `storageOwner`; startup does not create the configured root directory. Records with a missing owner or missing physical item are logged and skipped.
 
 Production discovery in `VideoManager.loadVideosMainDirectories()` sets `pageSize` to `Integer.MAX_VALUE`, retaining filename ordering instead of limiting the library to the default first 50 folders.
 
