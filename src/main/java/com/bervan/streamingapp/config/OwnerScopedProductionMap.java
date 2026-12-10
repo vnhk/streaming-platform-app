@@ -1,7 +1,8 @@
 package com.bervan.streamingapp.config;
 
 import com.bervan.common.user.User;
-import com.bervan.filestorage.service.FileStorageOwnerService;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.AbstractMap;
 import java.util.Collection;
@@ -12,19 +13,17 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Presents the current storage owner's production cache through the existing Map API. */
 public class OwnerScopedProductionMap extends AbstractMap<String, ProductionData> {
-    private final FileStorageOwnerService ownerService;
     private final Map<UUID, Map<String, ProductionData>> caches = new ConcurrentHashMap<>();
-
-    public OwnerScopedProductionMap(FileStorageOwnerService ownerService) {
-        this.ownerService = ownerService;
-    }
 
     public void putAllForOwner(UUID ownerId, Map<String, ProductionData> productions) {
         caches.put(ownerId, new ConcurrentHashMap<>(productions));
     }
 
     private Map<String, ProductionData> currentCache() {
-        User user = ownerService.currentUser();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof User user)) {
+            return Map.of();
+        }
         return caches.computeIfAbsent(user.getId(), ignored -> new ConcurrentHashMap<>());
     }
 

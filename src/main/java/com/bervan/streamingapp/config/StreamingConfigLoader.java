@@ -7,7 +7,6 @@ import com.bervan.filestorage.model.UploadResponse;
 import com.bervan.filestorage.service.FileDBStorageService;
 import com.bervan.filestorage.service.FileDiskStorageService;
 import com.bervan.filestorage.service.FileServiceManager;
-import com.bervan.filestorage.service.FileStorageOwnerService;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.VideoManager;
 import com.bervan.streamingapp.config.structure.BaseRootProductionStructure;
@@ -42,7 +41,6 @@ public class StreamingConfigLoader {
     private final FileDiskStorageService fileDiskStorageService;
     private final FileDBStorageService fileDBStorageService;
     private final VideoManager videoManager;
-    private final FileStorageOwnerService ownerService;
     private final OpenAIService openAIService;
 
     @Value("${openai.api.key:}")
@@ -51,13 +49,11 @@ public class StreamingConfigLoader {
     public StreamingConfigLoader(FileServiceManager fileServiceManager,
                                  FileDiskStorageService fileDiskStorageService,
                                  FileDBStorageService fileDBStorageService,
-                                 VideoManager videoManager,
-                                 FileStorageOwnerService ownerService) {
+                                 VideoManager videoManager) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
         this.videoManager = videoManager;
-        this.ownerService = ownerService;
         this.openAIService = new OpenAIService(
                 "You are a helpful assistant that generates movie and TV series metadata in JSON format. " +
                         "Provide accurate information based on the title given."
@@ -65,7 +61,7 @@ public class StreamingConfigLoader {
     }
 
     public Map<String, ProductionData> loadProductionData() {
-        OwnerScopedProductionMap result = new OwnerScopedProductionMap(ownerService);
+        OwnerScopedProductionMap result = new OwnerScopedProductionMap();
         log.info("Loading production metadata for all storage owners");
         long start = System.currentTimeMillis();
         for (Map.Entry<UUID, List<Metadata>> ownerEntry : videoManager.getStartupMetadataByOwner().entrySet()) {
