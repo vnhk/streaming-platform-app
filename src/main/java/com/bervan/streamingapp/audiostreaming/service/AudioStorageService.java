@@ -317,6 +317,8 @@ public class AudioStorageService {
     }
 
     private boolean isAudioFile(String filename) {
+        // AppleDouble sidecars store macOS metadata, not audio content.
+        if (filename == null || filename.startsWith("._")) return false;
         String extension = getFileExtension(filename).toLowerCase(Locale.ROOT);
         return Set.of("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma").contains(extension);
     }
