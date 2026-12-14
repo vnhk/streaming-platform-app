@@ -47,9 +47,9 @@ public class StreamingConfigLoader {
     private String openAiApiKey;
 
     public StreamingConfigLoader(FileServiceManager fileServiceManager,
-            FileDiskStorageService fileDiskStorageService,
-            FileDBStorageService fileDBStorageService,
-            VideoManager videoManager) {
+                                 FileDiskStorageService fileDiskStorageService,
+                                 FileDBStorageService fileDBStorageService,
+                                 VideoManager videoManager) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
@@ -100,7 +100,7 @@ public class StreamingConfigLoader {
     }
 
     private ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders,
-            boolean startupReadOnly) {
+                                               boolean startupReadOnly) {
         ProductionData productionData = new ProductionData();
         productionData.setMainFolder(mainFolder);
         String mainFolderPath = (mainFolder.getPath() + mainFolder.getFilename() + File.separator).trim();
@@ -286,7 +286,7 @@ public class StreamingConfigLoader {
     }
 
     private void updateRoot(ProductionData productionData, MetadataByPathAndType productionFolders,
-            BaseRootProductionStructure rootProductionStructure) {
+                            BaseRootProductionStructure rootProductionStructure) {
         rootProductionStructure.setMainFolder(productionData.getMainFolder());
         Map<ProductionFileType, List<Metadata>> mainFolderMap = productionFolders
                 .get(productionData.getMainFolderPath());
@@ -395,7 +395,7 @@ public class StreamingConfigLoader {
     }
 
     private ProductionDetails generateProductionDetails(Metadata mainFolder, MetadataByPathAndType productionFolders,
-            String mainFolderPath) {
+                                                        String mainFolderPath) {
         String folderName = mainFolder.getFilename();
 
         // Determine if it's a TV series or movie based on season folders
@@ -473,7 +473,7 @@ public class StreamingConfigLoader {
     }
 
     private Metadata saveDetailsToFile(Metadata mainFolder, String mainFolderPath,
-            ProductionDetails productionDetails) {
+                                       ProductionDetails productionDetails) {
         try {
             ObjectMapper objectMapper = new ObjectMapper();
             String jsonContent = objectMapper.writerWithDefaultPrettyPrinter()
@@ -582,7 +582,7 @@ public class StreamingConfigLoader {
     }
 
     private void loadMainPosterSrc(MetadataByPathAndType productionFolders, String mainFolderPath,
-            ProductionData productionData, boolean startupReadOnly) {
+                                   ProductionData productionData, boolean startupReadOnly) {
         Map<ProductionFileType, List<Metadata>> mainFolderFiles = productionFolders.get(mainFolderPath);
         if (mainFolderFiles == null)
             return;
@@ -590,13 +590,13 @@ public class StreamingConfigLoader {
         if (mainFolderPoster != null && !mainFolderPoster.isEmpty()) {
             try {
                 Metadata posterMeta = mainFolderPoster.get(0);
-                byte[] file = fileServiceManager.readFile(posterMeta);
+                byte[] file = fileServiceManager.readFileNoOwnerCheck(posterMeta);
                 if (file != null && file.length > 0) {
                     String filename = posterMeta.getFilename();
                     String mime = (filename != null
                             && (filename.toLowerCase().endsWith(".jpg") || filename.toLowerCase().endsWith(".jpeg")))
-                                    ? "image/jpeg"
-                                    : "image/png";
+                            ? "image/jpeg"
+                            : "image/png";
                     productionData
                             .setBase64PosterSrc("data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
                 }
@@ -604,63 +604,65 @@ public class StreamingConfigLoader {
                 log.error("Error converting poster to base64", e);
             }
         } else {
-            if (startupReadOnly)
-                return;
+            log.warn("No poster found in metadatafor production: {}", mainFolderPath);
+            // if (startupReadOnly) {
+            //     return;
+            // }
             // Check if poster.jpg or poster.png exists physically on disk
-            try {
-                Path diskJpg = fileDiskStorageService.getFile(mainFolderPath + "poster.jpg");
-                Path diskPng = fileDiskStorageService.getFile(mainFolderPath + "poster.png");
-                Path diskPoster = Files.exists(diskJpg) ? diskJpg : (Files.exists(diskPng) ? diskPng : null);
-                if (diskPoster != null) {
-                    byte[] file = Files.readAllBytes(diskPoster);
-                    if (file.length > 0) {
-                        String filename = diskPoster.getFileName().toString();
-                        String mime = filename.toLowerCase().endsWith(".jpg") ? "image/jpeg" : "image/png";
-                        productionData.setBase64PosterSrc(
-                                "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
+            // try {
+            //     Path diskJpg = fileDiskStorageService.getFile(mainFolderPath + "poster.jpg");
+            //     Path diskPng = fileDiskStorageService.getFile(mainFolderPath + "poster.png");
+            //     Path diskPoster = Files.exists(diskJpg) ? diskJpg : (Files.exists(diskPng) ? diskPng : null);
+            //     if (diskPoster != null) {
+            //         byte[] file = Files.readAllBytes(diskPoster);
+            //         if (file.length > 0) {
+            //             String filename = diskPoster.getFileName().toString();
+            //             String mime = filename.toLowerCase().endsWith(".jpg") ? "image/jpeg" : "image/png";
+            //             productionData.setBase64PosterSrc(
+            //                     "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
 
-                        String cleanPath = mainFolderPath.endsWith(File.separator) ? mainFolderPath
-                                : mainFolderPath + File.separator;
-                        List<Metadata> existing = fileDBStorageService.loadByPathAndFilename(cleanPath, filename);
-                        Metadata saved;
-                        if (existing.isEmpty()) {
-                            saved = fileDBStorageService.store(LocalDateTime.now(), cleanPath, filename,
-                                    "Production poster", FilenameUtils.getExtension(filename), false);
-                            saved.setFileSize((long) file.length);
-                            fileDBStorageService.update(saved);
-                        } else {
-                            saved = existing.get(0);
-                        }
-                        mainFolderFiles.computeIfAbsent(ProductionFileType.POSTER, k -> new ArrayList<>()).add(saved);
-                        log.info("Loaded and registered poster from disk for: {}", mainFolderPath);
-                    }
-                }
-            } catch (Exception e) {
-                log.error("Error reading poster from disk for: {}", mainFolderPath, e);
-            }
+            //             String cleanPath = mainFolderPath.endsWith(File.separator) ? mainFolderPath
+            //                     : mainFolderPath + File.separator;
+            //             List<Metadata> existing = fileDBStorageService.loadByPathAndFilename(cleanPath, filename);
+            //             Metadata saved;
+            //             if (existing.isEmpty()) {
+            //                 saved = fileDBStorageService.store(LocalDateTime.now(), cleanPath, filename,
+            //                         "Production poster", FilenameUtils.getExtension(filename), false);
+            //                 saved.setFileSize((long) file.length);
+            //                 fileDBStorageService.update(saved);
+            //             } else {
+            //                 saved = existing.get(0);
+            //             }
+            //             mainFolderFiles.computeIfAbsent(ProductionFileType.POSTER, k -> new ArrayList<>()).add(saved);
+            //             log.info("Loaded and registered poster from disk for: {}", mainFolderPath);
+            //         }
+            //     }
+            // } catch (Exception e) {
+            //     log.error("Error reading poster from disk for: {}", mainFolderPath, e);
+            // }
         }
     }
 
-    private Map<Metadata, MetadataByPathAndType> loadAllProductionsMetadata() {
-        Map<Metadata, MetadataByPathAndType> allVideos = new HashMap<>();
-        List<Metadata> allVideosFolders = videoManager.loadVideosMainDirectories();
-        log.info("Found {} videos folders", allVideosFolders.size());
-        for (Metadata mainVideoFolder : allVideosFolders) {
-            log.info("Processing main video folder {}", mainVideoFolder.getPath() + mainVideoFolder.getFilename());
-            allVideos.put(mainVideoFolder, videoManager.loadVideoDirectoryContent(mainVideoFolder));
-        }
+    // private Map<Metadata, MetadataByPathAndType> loadAllProductionsMetadata() {
+    //     Map<Metadata, MetadataByPathAndType> allVideos = new HashMap<>();
+    //     List<Metadata> allVideosFolders = videoManager.loadVideosMainDirectories();
+    //     log.info("Found {} videos folders", allVideosFolders.size());
+    //     for (Metadata mainVideoFolder : allVideosFolders) {
+    //         log.info("Processing main video folder {}", mainVideoFolder.getPath() + mainVideoFolder.getFilename());
+    //         allVideos.put(mainVideoFolder, videoManager.loadVideoDirectoryContent(mainVideoFolder));
+    //     }
 
-        return allVideos;
-    }
+    //     return allVideos;
+    // }
 
-    private String toBase64(ByteArrayInputStream in) throws Exception {
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int bytesRead;
-            while ((bytesRead = in.read(buffer)) != -1) {
-                out.write(buffer, 0, bytesRead);
-            }
-            return "data:image/png;base64," + Base64.getEncoder().encodeToString(out.toByteArray());
-        }
-    }
+    // private String toBase64(ByteArrayInputStream in) throws Exception {
+    //     try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+    //         byte[] buffer = new byte[4096];
+    //         int bytesRead;
+    //         while ((bytesRead = in.read(buffer)) != -1) {
+    //             out.write(buffer, 0, bytesRead);
+    //         }
+    //         return "data:image/png;base64," + Base64.getEncoder().encodeToString(out.toByteArray());
+    //     }
+    // }
 }
