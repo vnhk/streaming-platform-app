@@ -1,7 +1,7 @@
 package com.bervan.streamingapp;
 
 import com.bervan.common.service.AuthService;
-import com.bervan.streamingapp.config.ProductionData;
+import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -14,10 +14,10 @@ import java.util.Map;
 public class StreamingAdminApiController {
 
     private final StreamingAdminService adminService;
-    private final Map<String, ProductionData> streamingProductionData;
+    private final OwnerScopedProductionMap streamingProductionData;
 
     public StreamingAdminApiController(StreamingAdminService adminService,
-                                        Map<String, ProductionData> streamingProductionData) {
+                                        OwnerScopedProductionMap streamingProductionData) {
         this.adminService = adminService;
         this.streamingProductionData = streamingProductionData;
     }

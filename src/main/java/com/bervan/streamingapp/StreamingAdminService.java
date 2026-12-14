@@ -5,6 +5,7 @@ import com.bervan.filestorage.model.Metadata;
 import com.bervan.filestorage.service.FileDiskStorageService;
 import com.bervan.filestorage.service.FileServiceManager;
 import com.bervan.logging.JsonLogger;
+import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import com.bervan.streamingapp.config.ProductionData;
 import com.bervan.streamingapp.config.StreamingConfigLoader;
 import org.springframework.stereotype.Service;
@@ -184,14 +185,14 @@ public class StreamingAdminService {
         }
     }
 
-    public void reloadConfig(Map<String, ProductionData> streamingProductionData) {
-        Map<String, ProductionData> newData = streamingConfigLoader.loadProductionData();
+    public void reloadConfig(OwnerScopedProductionMap streamingProductionData) {
+        OwnerScopedProductionMap newData = streamingConfigLoader.loadProductionData();
         streamingProductionData.clear();
         streamingProductionData.putAll(newData);
         log.info("Config reloaded, productions count: {}", streamingProductionData.size());
     }
 
-    public void reloadProduction(String productionName, Map<String, ProductionData> streamingProductionData) {
+    public void reloadProduction(String productionName, OwnerScopedProductionMap streamingProductionData) {
         log.info("Reloading production: {}", productionName);
         long start = System.currentTimeMillis();
 

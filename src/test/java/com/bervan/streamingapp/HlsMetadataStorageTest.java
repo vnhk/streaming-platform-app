@@ -8,6 +8,8 @@ import com.bervan.filestorage.policy.FileStoragePolicies;
 import com.bervan.filestorage.policy.FileStoragePolicy;
 import com.bervan.filestorage.repository.MetadataRepository;
 import com.bervan.filestorage.service.*;
+import com.bervan.streamingapp.config.OwnerScopedProductionMap;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -266,7 +268,7 @@ class HlsMetadataStorageTest {
         when(videoManager.loadById(folder.getId().toString())).thenReturn(List.of(folder));
         String folderPath = manager.getFile(folder).toString();
         when(videoManager.getSrc(folder)).thenReturn(folderPath);
-        VideoController controller = new VideoController(videoManager, Map.of());
+        VideoController controller = new VideoController(videoManager, new OwnerScopedProductionMap());
 
         var response = controller.downloadAndConvert(folder.getId().toString());
 

@@ -4,6 +4,7 @@ import com.bervan.filestorage.model.Metadata;
 import com.bervan.logging.BaseProcessContext;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.config.MetadataByPathAndType;
+import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import com.bervan.streamingapp.config.ProductionData;
 import com.bervan.streamingapp.config.structure.ProductionFileType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,9 +33,9 @@ import java.util.stream.Collectors;
 public class VideoController {
     private final VideoManager videoManager;
     private final JsonLogger log = JsonLogger.getLogger(getClass(), "streaming");
-    private final Map<String, ProductionData> streamingProductionData;
+    private final OwnerScopedProductionMap streamingProductionData;
 
-    public VideoController(VideoManager videoManager, Map<String, ProductionData> streamingProductionData) {
+    public VideoController(VideoManager videoManager, OwnerScopedProductionMap streamingProductionData) {
         this.videoManager = videoManager;
         this.streamingProductionData = streamingProductionData;
     }

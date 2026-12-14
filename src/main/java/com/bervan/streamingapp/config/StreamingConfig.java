@@ -17,7 +17,8 @@ public class StreamingConfig {
     }
 
     @Bean
-    public Map<String, ProductionData> streamingProductionData() {
+    public OwnerScopedProductionMap streamingProductionData() {
+        log.info("Creating bean with Streaming Production Data.");
         return streamingConfigLoader.loadProductionData();
     }
 }

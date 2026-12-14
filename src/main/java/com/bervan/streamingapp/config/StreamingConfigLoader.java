@@ -47,27 +47,28 @@ public class StreamingConfigLoader {
     private String openAiApiKey;
 
     public StreamingConfigLoader(FileServiceManager fileServiceManager,
-                                 FileDiskStorageService fileDiskStorageService,
-                                 FileDBStorageService fileDBStorageService,
-                                 VideoManager videoManager) {
+            FileDiskStorageService fileDiskStorageService,
+            FileDBStorageService fileDBStorageService,
+            VideoManager videoManager) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
         this.videoManager = videoManager;
         this.openAIService = new OpenAIService(
                 "You are a helpful assistant that generates movie and TV series metadata in JSON format. " +
-                        "Provide accurate information based on the title given."
-        );
+                        "Provide accurate information based on the title given.");
     }
 
-    public Map<String, ProductionData> loadProductionData() {
+    public OwnerScopedProductionMap loadProductionData() {
         OwnerScopedProductionMap result = new OwnerScopedProductionMap();
         log.info("Loading production metadata for all storage owners");
         long start = System.currentTimeMillis();
         for (Map.Entry<UUID, List<Metadata>> ownerEntry : videoManager.getStartupMetadataByOwner().entrySet()) {
-            Map<String, ProductionData> ownerProductions = new HashMap<>();
+            OwnerScopedProductionMap ownerProductions = new OwnerScopedProductionMap();
             for (Metadata productionFolder : ownerEntry.getValue()) {
-                if (!productionFolder.isDirectory() || !Objects.equals(productionFolder.getPath(), videoManager.getAppFolder() + File.separator)) continue;
+                if (!productionFolder.isDirectory()
+                        || !Objects.equals(productionFolder.getPath(), videoManager.getAppFolder() + File.separator))
+                    continue;
                 try {
                     ProductionData productionData = buildProductionData(productionFolder,
                             videoManager.loadVideoDirectoryContent(productionFolder), true);
@@ -94,11 +95,12 @@ public class StreamingConfigLoader {
         return buildProductionData(mainFolder, productionFolders);
     }
 
-    public ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders) {
+    private ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders) {
         return buildProductionData(mainFolder, productionFolders, false);
     }
 
-    private ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders, boolean startupReadOnly) {
+    private ProductionData buildProductionData(Metadata mainFolder, MetadataByPathAndType productionFolders,
+            boolean startupReadOnly) {
         ProductionData productionData = new ProductionData();
         productionData.setMainFolder(mainFolder);
         String mainFolderPath = (mainFolder.getPath() + mainFolder.getFilename() + File.separator).trim();
@@ -125,7 +127,8 @@ public class StreamingConfigLoader {
                 productionDetails = objectMapper.readValue(jsonString, ProductionDetails.class);
                 productionData.setProductionName(productionDetails.getName());
                 productionData.setProductionDetails(productionDetails);
-                if (!startupReadOnly) cleanDuplicateDetailsFiles(mainFolderPath);
+                if (!startupReadOnly)
+                    cleanDuplicateDetailsFiles(mainFolderPath);
             } catch (Exception e) {
                 log.error("Error parsing JSON to ProductionDetails", e);
                 return null;
@@ -146,9 +149,11 @@ public class StreamingConfigLoader {
                     productionData.setProductionDetails(productionDetails);
                     log.info("Loaded existing details.json from disk for: {}", mainFolderPath);
 
-                    Metadata savedDetails = registerOrUpdateDetailsMetadata(mainFolderPath, "details.json", file.length);
+                    Metadata savedDetails = registerOrUpdateDetailsMetadata(mainFolderPath, "details.json",
+                            file.length);
                     if (savedDetails != null) {
-                        mainFolderMap.computeIfAbsent(ProductionFileType.DETAILS, k -> new ArrayList<>()).add(savedDetails);
+                        mainFolderMap.computeIfAbsent(ProductionFileType.DETAILS, k -> new ArrayList<>())
+                                .add(savedDetails);
                     }
                     cleanDuplicateDetailsFiles(mainFolderPath);
                 }
@@ -165,7 +170,8 @@ public class StreamingConfigLoader {
                         productionData.setProductionDetails(productionDetails);
                         Metadata savedDetails = saveDetailsToFile(mainFolder, mainFolderPath, productionDetails);
                         if (savedDetails != null) {
-                            mainFolderMap.computeIfAbsent(ProductionFileType.DETAILS, k -> new ArrayList<>()).add(savedDetails);
+                            mainFolderMap.computeIfAbsent(ProductionFileType.DETAILS, k -> new ArrayList<>())
+                                    .add(savedDetails);
                         }
                     } else {
                         log.error("Failed to generate production details for: {}", mainFolderPath);
@@ -205,7 +211,8 @@ public class StreamingConfigLoader {
         BaseRootProductionStructure rootProductionStructure;
         if (productionData.getProductionDetails().getType() == ProductionDetails.VideoType.TV_SERIES) {
             rootProductionStructure = new HLSTvSeriesRootProductionStructure();
-            Map<ProductionFileType, List<Metadata>> seasonsMap = productionFolders.get(productionData.getMainFolderPath());
+            Map<ProductionFileType, List<Metadata>> seasonsMap = productionFolders
+                    .get(productionData.getMainFolderPath());
             List<Metadata> seasonDirectories = seasonsMap != null ? seasonsMap.get(ProductionFileType.DIRECTORY) : null;
             List<HLSSeasonStructure> seasonStructureList = new ArrayList<>();
             if (seasonDirectories == null || seasonDirectories.isEmpty()) {
@@ -221,7 +228,8 @@ public class StreamingConfigLoader {
                         String seasonPath = seasonDirectory.getPath() + seasonDirectory.getFilename() + File.separator;
                         Map<ProductionFileType, List<Metadata>> seasonsFilesMap = productionFolders.get(seasonPath);
                         if (seasonsFilesMap == null) {
-                            log.warn("[{}][{}] No files map found for season path: {}", productionName, seasonName, seasonPath);
+                            log.warn("[{}][{}] No files map found for season path: {}", productionName, seasonName,
+                                    seasonPath);
                             seasonStructureList.add(seasonStructure);
                             continue;
                         }
@@ -230,34 +238,41 @@ public class StreamingConfigLoader {
                         if (episodeDirectories == null || episodeDirectories.isEmpty()) {
                             log.warn("[{}][{}] No episode directories found", productionName, seasonName);
                         } else {
-                            log.info("[{}][{}] Found {} episode(s)", productionName, seasonName, episodeDirectories.size());
+                            log.info("[{}][{}] Found {} episode(s)", productionName, seasonName,
+                                    episodeDirectories.size());
                             for (Metadata episodeDirectory : episodeDirectories) {
                                 String episodeName = episodeDirectory.getFilename();
                                 try {
                                     HLSEpisodeStructure episodeStructure = new HLSEpisodeStructure();
                                     episodeStructure.setEpisodeFolder(episodeDirectory);
-                                    String episodePath = episodeDirectory.getPath() + episodeDirectory.getFilename() + File.separator;
-                                    Map<ProductionFileType, List<Metadata>> episodeFilesMap = productionFolders.get(episodePath);
+                                    String episodePath = episodeDirectory.getPath() + episodeDirectory.getFilename()
+                                            + File.separator;
+                                    Map<ProductionFileType, List<Metadata>> episodeFilesMap = productionFolders
+                                            .get(episodePath);
                                     if (episodeFilesMap == null) {
-                                        log.warn("[{}][{}][{}] No files map found for episode path: {}", productionName, seasonName, episodeName, episodePath);
+                                        log.warn("[{}][{}][{}] No files map found for episode path: {}", productionName,
+                                                seasonName, episodeName, episodePath);
                                     } else {
                                         List<Metadata> poster = episodeFilesMap.get(ProductionFileType.POSTER);
                                         if (poster != null && !poster.isEmpty()) {
                                             episodeStructure.setPoster(poster.get(0));
                                         } else {
-                                            log.debug("[{}][{}][{}] No poster found", productionName, seasonName, episodeName);
+                                            log.debug("[{}][{}][{}] No poster found", productionName, seasonName,
+                                                    episodeName);
                                         }
                                     }
                                     episodeStructureList.add(episodeStructure);
                                 } catch (Exception e) {
-                                    log.error("[{}][{}][{}] Error processing episode: {}", productionName, seasonName, episodeName, e.getMessage(), e);
+                                    log.error("[{}][{}][{}] Error processing episode: {}", productionName, seasonName,
+                                            episodeName, e.getMessage(), e);
                                 }
                             }
                         }
                         seasonStructure.setEpisodes(episodeStructureList);
                         seasonStructureList.add(seasonStructure);
                     } catch (Exception e) {
-                        log.error("[{}][{}] Error processing season: {}", productionName, seasonName, e.getMessage(), e);
+                        log.error("[{}][{}] Error processing season: {}", productionName, seasonName, e.getMessage(),
+                                e);
                     }
                 }
             }
@@ -270,10 +285,11 @@ public class StreamingConfigLoader {
         productionData.setProductionStructure(rootProductionStructure);
     }
 
-
-    private void updateRoot(ProductionData productionData, MetadataByPathAndType productionFolders, BaseRootProductionStructure rootProductionStructure) {
+    private void updateRoot(ProductionData productionData, MetadataByPathAndType productionFolders,
+            BaseRootProductionStructure rootProductionStructure) {
         rootProductionStructure.setMainFolder(productionData.getMainFolder());
-        Map<ProductionFileType, List<Metadata>> mainFolderMap = productionFolders.get(productionData.getMainFolderPath());
+        Map<ProductionFileType, List<Metadata>> mainFolderMap = productionFolders
+                .get(productionData.getMainFolderPath());
         if (mainFolderMap != null) {
             List<Metadata> details = mainFolderMap.get(ProductionFileType.DETAILS);
             if (details != null && !details.isEmpty()) {
@@ -291,7 +307,8 @@ public class StreamingConfigLoader {
         BaseRootProductionStructure rootProductionStructure;
         if (productionData.getProductionDetails().getType() == ProductionDetails.VideoType.TV_SERIES) {
             rootProductionStructure = new MP4TvSeriesRootProductionStructure();
-            Map<ProductionFileType, List<Metadata>> seasonsMap = productionFolders.get(productionData.getMainFolderPath());
+            Map<ProductionFileType, List<Metadata>> seasonsMap = productionFolders
+                    .get(productionData.getMainFolderPath());
             List<Metadata> seasonDirectories = seasonsMap != null ? seasonsMap.get(ProductionFileType.DIRECTORY) : null;
             List<MP4SeasonStructure> seasonStructureList = new ArrayList<>();
             if (seasonDirectories == null || seasonDirectories.isEmpty()) {
@@ -307,7 +324,8 @@ public class StreamingConfigLoader {
                         String seasonPath = seasonDirectory.getPath() + seasonDirectory.getFilename() + File.separator;
                         Map<ProductionFileType, List<Metadata>> seasonsFilesMap = productionFolders.get(seasonPath);
                         if (seasonsFilesMap == null) {
-                            log.warn("[{}][{}] No files map found for season path: {}", productionName, seasonName, seasonPath);
+                            log.warn("[{}][{}] No files map found for season path: {}", productionName, seasonName,
+                                    seasonPath);
                             seasonStructureList.add(seasonStructure);
                             continue;
                         }
@@ -316,29 +334,35 @@ public class StreamingConfigLoader {
                         if (episodeDirectories == null || episodeDirectories.isEmpty()) {
                             log.warn("[{}][{}] No episode directories found", productionName, seasonName);
                         } else {
-                            log.info("[{}][{}] Found {} episode(s)", productionName, seasonName, episodeDirectories.size());
+                            log.info("[{}][{}] Found {} episode(s)", productionName, seasonName,
+                                    episodeDirectories.size());
                             for (Metadata episodeDirectory : episodeDirectories) {
                                 String episodeName = episodeDirectory.getFilename();
                                 try {
                                     MP4EpisodeStructure episodeStructure = new MP4EpisodeStructure();
                                     episodeStructure.setEpisodeFolder(episodeDirectory);
-                                    String episodePath = episodeDirectory.getPath() + episodeDirectory.getFilename() + File.separator;
-                                    Map<ProductionFileType, List<Metadata>> episodeFilesMap = productionFolders.get(episodePath);
+                                    String episodePath = episodeDirectory.getPath() + episodeDirectory.getFilename()
+                                            + File.separator;
+                                    Map<ProductionFileType, List<Metadata>> episodeFilesMap = productionFolders
+                                            .get(episodePath);
                                     if (episodeFilesMap == null) {
-                                        log.warn("[{}][{}][{}] No files map found for episode path: {}", productionName, seasonName, episodeName, episodePath);
+                                        log.warn("[{}][{}][{}] No files map found for episode path: {}", productionName,
+                                                seasonName, episodeName, episodePath);
                                     } else {
                                         List<Metadata> poster = episodeFilesMap.get(ProductionFileType.POSTER);
                                         if (poster != null && !poster.isEmpty()) {
                                             episodeStructure.setPoster(poster.get(0));
                                         } else {
-                                            log.debug("[{}][{}][{}] No poster found", productionName, seasonName, episodeName);
+                                            log.debug("[{}][{}][{}] No poster found", productionName, seasonName,
+                                                    episodeName);
                                         }
 
                                         List<Metadata> video = episodeFilesMap.get(ProductionFileType.VIDEO);
                                         if (video != null && !video.isEmpty()) {
                                             episodeStructure.setVideo(video.get(0));
                                         } else {
-                                            log.warn("[{}][{}][{}] No video file found", productionName, seasonName, episodeName);
+                                            log.warn("[{}][{}][{}] No video file found", productionName, seasonName,
+                                                    episodeName);
                                         }
 
                                         List<Metadata> subtitles = episodeFilesMap.get(ProductionFileType.SUBTITLE);
@@ -346,29 +370,32 @@ public class StreamingConfigLoader {
                                     }
                                     episodeStructureList.add(episodeStructure);
                                 } catch (Exception e) {
-                                    log.error("[{}][{}][{}] Error processing episode: {}", productionName, seasonName, episodeName, e.getMessage(), e);
+                                    log.error("[{}][{}][{}] Error processing episode: {}", productionName, seasonName,
+                                            episodeName, e.getMessage(), e);
                                 }
                             }
                         }
                         seasonStructure.setEpisodes(episodeStructureList);
                         seasonStructureList.add(seasonStructure);
                     } catch (Exception e) {
-                        log.error("[{}][{}] Error processing season: {}", productionName, seasonName, e.getMessage(), e);
+                        log.error("[{}][{}] Error processing season: {}", productionName, seasonName, e.getMessage(),
+                                e);
                     }
                 }
             }
             ((MP4TvSeriesRootProductionStructure) rootProductionStructure).setSeasons(seasonStructureList);
         } else {
             rootProductionStructure = new MP4MovieRootProductionStructure();
-            ((MP4MovieRootProductionStructure) rootProductionStructure).setVideosFolders(List.of(productionData.getMainFolder()));
+            ((MP4MovieRootProductionStructure) rootProductionStructure)
+                    .setVideosFolders(List.of(productionData.getMainFolder()));
         }
         updateRoot(productionData, productionFolders, rootProductionStructure);
 
         productionData.setProductionStructure(rootProductionStructure);
     }
 
-
-    private ProductionDetails generateProductionDetails(Metadata mainFolder, MetadataByPathAndType productionFolders, String mainFolderPath) {
+    private ProductionDetails generateProductionDetails(Metadata mainFolder, MetadataByPathAndType productionFolders,
+            String mainFolderPath) {
         String folderName = mainFolder.getFilename();
 
         // Determine if it's a TV series or movie based on season folders
@@ -395,11 +422,14 @@ public class StreamingConfigLoader {
                         "  \"name\": \"<full title>\",\n" +
                         "  \"description\": \"<brief description in English>\",\n" +
                         "  \"type\": \"%s\",\n" +
-                        "  \"audioLang\": [\"<list of audio languages, e.g., EN, PL - use original audio language ex. for US movies use 'EN', for PL movies use 'PL'>\"],\n" +
+                        "  \"audioLang\": [\"<list of audio languages, e.g., EN, PL - use original audio language ex. for US movies use 'EN', for PL movies use 'PL'>\"],\n"
+                        +
                         "  \"releaseYearStart\": <year>,\n" +
                         "  \"releaseYearEnd\": <year or null for movies and tv series in progress>,\n" +
-                        "  \"categories\": [\"<list of categories, e.g., [\"Action\", \"Adventure\", \"Drama\", \"Historical\"]>\"],\n" +
-                        "  \"tags\": [\"<list of tags example: [\"vikings\", \"norse mythology\", \"raids\", \"warriors\", \"power struggles\"]>\"],\n" +
+                        "  \"categories\": [\"<list of categories, e.g., [\"Action\", \"Adventure\", \"Drama\", \"Historical\"]>\"],\n"
+                        +
+                        "  \"tags\": [\"<list of tags example: [\"vikings\", \"norse mythology\", \"raids\", \"warriors\", \"power struggles\"]>\"],\n"
+                        +
                         "  \"country\": \"<country of origin ex. Canada>\",\n" +
                         "  \"rating\": <rating from 0-10 example 8.5>,\n" +
                         "  \"videoFormat\": \"hls\"\n" +
@@ -407,8 +437,7 @@ public class StreamingConfigLoader {
                         "Return ONLY the JSON object, no additional text.",
                 folderName,
                 videoType,
-                isTvSeries ? "tv_series" : "movie"
-        );
+                isTvSeries ? "tv_series" : "movie");
 
         log.info("Asking AI to generate details for: {}", folderName);
         String aiResponse = openAIService.askAI(prompt, OpenAIService.GPT_4O_MINI, 0.3, openAiApiKey);
@@ -443,7 +472,8 @@ public class StreamingConfigLoader {
         }
     }
 
-    private Metadata saveDetailsToFile(Metadata mainFolder, String mainFolderPath, ProductionDetails productionDetails) {
+    private Metadata saveDetailsToFile(Metadata mainFolder, String mainFolderPath,
+            ProductionDetails productionDetails) {
         try {
             ObjectMapper objectMapper = new ObjectMapper();
             String jsonContent = objectMapper.writerWithDefaultPrettyPrinter()
@@ -458,22 +488,22 @@ public class StreamingConfigLoader {
             try {
                 Path diskFile = fileDiskStorageService.getFile(mainFolderPath + detailsFileName);
                 Files.deleteIfExists(diskFile);
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
 
             UploadResponse uploadResponse = fileServiceManager.save(
                     new BervanMockMultiPartFile(
                             detailsFileName,
                             detailsFileName,
                             "application/json",
-                            jsonBytes
-                    ),
+                            jsonBytes),
                     "Auto-generated production details",
                     mainFolderPath,
-                    true
-            );
+                    true);
 
             log.info("Successfully saved details.json for: {}", mainFolderPath);
-            if (uploadResponse != null && uploadResponse.getMetadata() != null && !uploadResponse.getMetadata().isEmpty()) {
+            if (uploadResponse != null && uploadResponse.getMetadata() != null
+                    && !uploadResponse.getMetadata().isEmpty()) {
                 cleanDuplicateDetailsFiles(mainFolderPath);
                 return uploadResponse.getMetadata().get(0);
             }
@@ -494,7 +524,8 @@ public class StreamingConfigLoader {
                 fileDBStorageService.update(m);
                 return m;
             } else {
-                Metadata m = fileDBStorageService.store(LocalDateTime.now(), cleanPath, filename, "Production details", FilenameUtils.getExtension(filename), false);
+                Metadata m = fileDBStorageService.store(LocalDateTime.now(), cleanPath, filename, "Production details",
+                        FilenameUtils.getExtension(filename), false);
                 m.setFileSize(fileSize);
                 fileDBStorageService.update(m);
                 return m;
@@ -515,8 +546,10 @@ public class StreamingConfigLoader {
                                 try {
                                     Files.deleteIfExists(dup);
                                     log.info("Deleted duplicate details file from disk: {}", dup);
-                                    String cleanPath = mainFolderPath.endsWith(File.separator) ? mainFolderPath : mainFolderPath + File.separator;
-                                    List<Metadata> meta = fileDBStorageService.loadByPathAndFilename(cleanPath, dup.getFileName().toString());
+                                    String cleanPath = mainFolderPath.endsWith(File.separator) ? mainFolderPath
+                                            : mainFolderPath + File.separator;
+                                    List<Metadata> meta = fileDBStorageService.loadByPathAndFilename(cleanPath,
+                                            dup.getFileName().toString());
                                     for (Metadata m : meta) {
                                         if (!Boolean.TRUE.equals(m.isInTrash())) {
                                             fileServiceManager.delete(m);
@@ -549,9 +582,10 @@ public class StreamingConfigLoader {
     }
 
     private void loadMainPosterSrc(MetadataByPathAndType productionFolders, String mainFolderPath,
-                                   ProductionData productionData, boolean startupReadOnly) {
+            ProductionData productionData, boolean startupReadOnly) {
         Map<ProductionFileType, List<Metadata>> mainFolderFiles = productionFolders.get(mainFolderPath);
-        if (mainFolderFiles == null) return;
+        if (mainFolderFiles == null)
+            return;
         List<Metadata> mainFolderPoster = mainFolderFiles.get(ProductionFileType.POSTER);
         if (mainFolderPoster != null && !mainFolderPoster.isEmpty()) {
             try {
@@ -559,15 +593,19 @@ public class StreamingConfigLoader {
                 byte[] file = fileServiceManager.readFile(posterMeta);
                 if (file != null && file.length > 0) {
                     String filename = posterMeta.getFilename();
-                    String mime = (filename != null && (filename.toLowerCase().endsWith(".jpg") || filename.toLowerCase().endsWith(".jpeg")))
-                            ? "image/jpeg" : "image/png";
-                    productionData.setBase64PosterSrc("data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
+                    String mime = (filename != null
+                            && (filename.toLowerCase().endsWith(".jpg") || filename.toLowerCase().endsWith(".jpeg")))
+                                    ? "image/jpeg"
+                                    : "image/png";
+                    productionData
+                            .setBase64PosterSrc("data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
                 }
             } catch (Exception e) {
                 log.error("Error converting poster to base64", e);
             }
         } else {
-            if (startupReadOnly) return;
+            if (startupReadOnly)
+                return;
             // Check if poster.jpg or poster.png exists physically on disk
             try {
                 Path diskJpg = fileDiskStorageService.getFile(mainFolderPath + "poster.jpg");
@@ -578,13 +616,16 @@ public class StreamingConfigLoader {
                     if (file.length > 0) {
                         String filename = diskPoster.getFileName().toString();
                         String mime = filename.toLowerCase().endsWith(".jpg") ? "image/jpeg" : "image/png";
-                        productionData.setBase64PosterSrc("data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
+                        productionData.setBase64PosterSrc(
+                                "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
 
-                        String cleanPath = mainFolderPath.endsWith(File.separator) ? mainFolderPath : mainFolderPath + File.separator;
+                        String cleanPath = mainFolderPath.endsWith(File.separator) ? mainFolderPath
+                                : mainFolderPath + File.separator;
                         List<Metadata> existing = fileDBStorageService.loadByPathAndFilename(cleanPath, filename);
                         Metadata saved;
                         if (existing.isEmpty()) {
-                            saved = fileDBStorageService.store(LocalDateTime.now(), cleanPath, filename, "Production poster", FilenameUtils.getExtension(filename), false);
+                            saved = fileDBStorageService.store(LocalDateTime.now(), cleanPath, filename,
+                                    "Production poster", FilenameUtils.getExtension(filename), false);
                             saved.setFileSize((long) file.length);
                             fileDBStorageService.update(saved);
                         } else {

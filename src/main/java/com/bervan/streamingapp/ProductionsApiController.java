@@ -1,5 +1,6 @@
 package com.bervan.streamingapp;
 
+import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import com.bervan.streamingapp.config.ProductionData;
 import com.bervan.streamingapp.config.ProductionDetails;
 import com.bervan.streamingapp.config.structure.BaseRootProductionStructure;
@@ -22,10 +23,10 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/streaming/productions")
 public class ProductionsApiController {
 
-    private final Map<String, ProductionData> streamingProductionData;
+    private final OwnerScopedProductionMap streamingProductionData;
     private final VideoManager videoManager;
 
-    public ProductionsApiController(Map<String, ProductionData> streamingProductionData, VideoManager videoManager) {
+    public ProductionsApiController(OwnerScopedProductionMap streamingProductionData, VideoManager videoManager) {
         this.streamingProductionData = streamingProductionData;
         this.videoManager = videoManager;
     }

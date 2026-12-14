@@ -10,6 +10,7 @@ import com.bervan.filestorage.service.FileServiceManager;
 import com.bervan.filestorage.service.StartupMetadataLoader;
 import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.config.MetadataByPathAndType;
+import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import com.bervan.streamingapp.config.ProductionData;
 import com.bervan.streamingapp.config.structure.*;
 import com.bervan.streamingapp.config.structure.mp4.MP4EpisodeStructure;
@@ -303,7 +304,7 @@ public class VideoManager {
         }
     }
 
-    public Optional<Metadata> findMp4PosterByFolderId(String folderId, Map<String, ProductionData> streamingProductionData) {
+    public Optional<Metadata> findMp4PosterByFolderId(String folderId, OwnerScopedProductionMap streamingProductionData) {
         Collection<ProductionData> productions = streamingProductionData.values();
         for (ProductionData productionData : productions) {
             BaseRootProductionStructure productionStructure = productionData.getProductionStructure();

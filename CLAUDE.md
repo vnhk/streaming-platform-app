@@ -87,7 +87,7 @@ Mobile remote control interface for controlling TV playback from phone.
 
 **Constructor:**
 ```java
-public AbstractRemoteControlView(Map<String, ProductionData> streamingProductionData)
+public AbstractRemoteControlView(OwnerScopedProductionMap streamingProductionData)
 ```
 
 **Features:**
@@ -201,7 +201,7 @@ Episode sorting uses regex pattern: `(?:Ep(?:isode)?\s?)(\d+)(?![0-9a-zA-Z])`
 2. **WebSocket reconnect** - `RemoteControlManager` auto-reconnects every 3 seconds; cleanup must set `ws.onclose = null` before closing
 3. **HLS.js** - Loaded from CDN: `https://cdn.jsdelivr.net/npm/hls.js@latest`
 4. **Subtitle sync** - Delays stored per-language (EN, PL, ES) in `WatchDetails`
-5. **Production data injection** - Views receive `Map<String, ProductionData> streamingProductionData` as Spring bean (not a service)
+5. **Production data injection** - Views receive `OwnerScopedProductionMap streamingProductionData` as Spring bean (not a service)
 6. **Video player URL format** - `/streaming-platform/video-player/:productionName/:videoFolderId` requires both production name and video folder ID
 
 ## Audio Streaming (`com.bervan.streamingapp.audiostreaming`)
