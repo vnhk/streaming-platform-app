@@ -121,9 +121,9 @@ public class StreamingConfigLoader {
         if (details != null && !details.isEmpty()) {
             Metadata metadata = details.get(0);
             try {
-                byte[] file = fileServiceManager.readFile(metadata);
+                byte[] detailsFile = fileServiceManager.readFileNoOwnerCheck(metadata);
                 ObjectMapper objectMapper = new ObjectMapper();
-                String jsonString = new String(file, StandardCharsets.UTF_8);
+                String jsonString = new String(detailsFile, StandardCharsets.UTF_8);
                 productionDetails = objectMapper.readValue(jsonString, ProductionDetails.class);
                 productionData.setProductionName(productionDetails.getName());
                 productionData.setProductionDetails(productionDetails);
