@@ -187,8 +187,7 @@ public class StreamingAdminService {
 
     public void reloadConfig(OwnerScopedProductionMap streamingProductionData) {
         OwnerScopedProductionMap newData = streamingConfigLoader.loadProductionData();
-        streamingProductionData.clear();
-        streamingProductionData.putAll(newData);
+        streamingProductionData.replaceAllOwnersFrom(newData);
         log.info("Config reloaded, productions count: {}", streamingProductionData.size());
     }
 
