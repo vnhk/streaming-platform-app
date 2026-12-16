@@ -10,6 +10,7 @@ import com.bervan.streamingapp.config.structure.TvSeriesBaseRootProductionStruct
 import com.bervan.streamingapp.config.structure.SeasonStructure;
 import com.bervan.common.user.User;
 import com.bervan.filestorage.model.Metadata;
+import com.bervan.logging.JsonLogger;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,7 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/streaming/productions")
 public class ProductionsApiController {
 
+    private final JsonLogger log = JsonLogger.getLogger(getClass(), "streaming");
     private final OwnerScopedProductionMap streamingProductionData;
     private final VideoManager videoManager;
 
@@ -58,15 +60,24 @@ public class ProductionsApiController {
     }
 
     @GetMapping("/{name}/poster")
-    public ResponseEntity<byte[]> getPoster(@PathVariable String name) {
-        log.debug("GET poster: " + name);
+    public ResponseEntity<byte[]> getPoster(@PathVariable String name, @AuthenticationPrincipal User user) {
+        UUID ownerId = user != null ? user.getId() : null;
+        log.debug("Poster requested for production '{}' by storage owner {}", name, ownerId);
+
         ProductionData pd = streamingProductionData.get(name);
-        if (pd == null || pd.getBase64PosterSrc() == null || pd.getBase64PosterSrc().isBlank()) {
+        if (pd == null) {
+            log.warn("No production data found for poster request: production='{}', storage owner={}", name, ownerId);
+            return ResponseEntity.notFound().build();
+        }
+
+        String posterSrc = pd.getBase64PosterSrc();
+        if (posterSrc == null || posterSrc.isBlank()) {
+            log.warn("No poster data available for production '{}' and storage owner {}", name, ownerId);
             return ResponseEntity.notFound().build();
         }
 
         try {
-            String b64 = pd.getBase64PosterSrc().trim();
+            String b64 = posterSrc.trim();
             String contentType = "image/jpeg";
             String data;
 
@@ -80,11 +91,15 @@ public class ProductionsApiController {
             }
 
             byte[] bytes = Base64.getDecoder().decode(data);
+            log.debug("Returning poster for production '{}': contentType={}, bytes={}",
+                    name, contentType, bytes.length);
             return ResponseEntity.ok()
                     .contentType(MediaType.parseMediaType(contentType))
                     .header("Cache-Control", "no-cache, must-revalidate")
                     .body(bytes);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+            log.error("Could not decode poster for production '{}' and storage owner {}: {}",
+                    name, ownerId, e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
