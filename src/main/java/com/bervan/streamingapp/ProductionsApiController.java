@@ -27,52 +27,16 @@ public class ProductionsApiController {
     private final VideoManager videoManager;
 
     public ProductionsApiController(OwnerScopedProductionMap streamingProductionData, VideoManager videoManager) {
+
+        if (streamingProductionData == null) {
+            throw new RuntimeException("Streaming production data did not initialize correctly.");
+        }
+
         this.streamingProductionData = streamingProductionData;
         this.videoManager = videoManager;
     }
 
     // ---- DTOs ----
-
-    public record EpisodeDto(String id, String name) {}
-
-    public record SeasonDto(String name, List<EpisodeDto> episodes) {}
-
-    public record ProductionSummaryDto(
-            String productionName,
-            String title,
-            String type,
-            String description,
-            Double rating,
-            Integer releaseYearStart,
-            Integer releaseYearEnd,
-            List<String> categories,
-            List<String> tags,
-            List<String> audioLang,
-            String country,
-            String posterUrl,
-            String videoFormat
-    ) {}
-
-    public record ProductionDetailsDto(
-            ProductionSummaryDto summary,
-            List<SeasonDto> seasons,
-            List<EpisodeDto> episodes
-    ) {}
-
-    public record VideoInfoDto(
-            String productionName,
-            String videoFolderId,
-            String videoName,
-            String videoFormat,
-            String videoUrl,
-            List<String> availableSubtitles,
-            Map<String, String> subtitleUrls,
-            double watchProgress,
-            String nextEpisodeId,
-            String prevEpisodeId
-    ) {}
-
-    // ---- Endpoints ----
 
     @GetMapping
     public ResponseEntity<List<ProductionSummaryDto>> listProductions() {
@@ -95,6 +59,7 @@ public class ProductionsApiController {
 
     @GetMapping("/{name}/poster")
     public ResponseEntity<byte[]> getPoster(@PathVariable String name) {
+        log.debug("GET poster: " + name);
         ProductionData pd = streamingProductionData.get(name);
         if (pd == null || pd.getBase64PosterSrc() == null || pd.getBase64PosterSrc().isBlank()) {
             return ResponseEntity.notFound().build();
@@ -126,7 +91,7 @@ public class ProductionsApiController {
 
     @GetMapping("/{name}/video/{videoFolderId}")
     public ResponseEntity<VideoInfoDto> getVideoInfo(@PathVariable String name, @PathVariable String videoFolderId,
-                                                       @AuthenticationPrincipal User user) {
+                                                     @AuthenticationPrincipal User user) {
         ProductionData pd = streamingProductionData.get(name);
         if (pd == null) return ResponseEntity.notFound().build();
 
@@ -196,8 +161,6 @@ public class ProductionsApiController {
         ));
     }
 
-    // ---- Mapping helpers ----
-
     private ProductionSummaryDto toSummaryDto(ProductionData pd) {
         ProductionDetails d = pd.getProductionDetails();
         if (d == null) {
@@ -225,6 +188,8 @@ public class ProductionsApiController {
                 d.getVideoFormat() != null ? d.getVideoFormat().name() : "MP4"
         );
     }
+
+    // ---- Endpoints ----
 
     private ProductionDetailsDto toDetailsDto(ProductionData pd) {
         ProductionSummaryDto summary = toSummaryDto(pd);
@@ -255,5 +220,51 @@ public class ProductionsApiController {
         }
 
         return new ProductionDetailsDto(summary, null, null);
+    }
+
+    public record EpisodeDto(String id, String name) {
+    }
+
+    public record SeasonDto(String name, List<EpisodeDto> episodes) {
+    }
+
+    public record ProductionSummaryDto(
+            String productionName,
+            String title,
+            String type,
+            String description,
+            Double rating,
+            Integer releaseYearStart,
+            Integer releaseYearEnd,
+            List<String> categories,
+            List<String> tags,
+            List<String> audioLang,
+            String country,
+            String posterUrl,
+            String videoFormat
+    ) {
+    }
+
+    // ---- Mapping helpers ----
+
+    public record ProductionDetailsDto(
+            ProductionSummaryDto summary,
+            List<SeasonDto> seasons,
+            List<EpisodeDto> episodes
+    ) {
+    }
+
+    public record VideoInfoDto(
+            String productionName,
+            String videoFolderId,
+            String videoName,
+            String videoFormat,
+            String videoUrl,
+            List<String> availableSubtitles,
+            Map<String, String> subtitleUrls,
+            double watchProgress,
+            String nextEpisodeId,
+            String prevEpisodeId
+    ) {
     }
 }
