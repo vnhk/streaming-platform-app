@@ -57,7 +57,7 @@ public class AudioStreamingApiController {
                     .contentType(cached.getMediaType())
                     .eTag(cached.getEtag())
                     .lastModified(cached.getLastModified())
-                    .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400, immutable")
+                    .header(HttpHeaders.CACHE_CONTROL, "private, max-age=86400, immutable")
                     .body(new org.springframework.core.io.ByteArrayResource(cached.getBytes()));
         }
 
@@ -71,7 +71,7 @@ public class AudioStreamingApiController {
 
         return ResponseEntity.ok()
                 .contentType(mediaType)
-                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400, immutable")
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=86400, immutable")
                 .body(new FileSystemResource(file));
     }
 
