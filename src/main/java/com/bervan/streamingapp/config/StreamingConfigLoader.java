@@ -60,6 +60,10 @@ public class StreamingConfigLoader {
     }
 
     public OwnerScopedProductionMap loadProductionData() {
+        return loadProductionData(true);
+    }
+
+    public OwnerScopedProductionMap loadProductionData(boolean startupReadOnly) {
         OwnerScopedProductionMap result = new OwnerScopedProductionMap();
         log.info("Loading production metadata for all storage owners");
         long start = System.currentTimeMillis();
@@ -72,7 +76,7 @@ public class StreamingConfigLoader {
                     continue;
                 try {
                     ProductionData productionData = buildProductionData(productionFolder,
-                            videoManager.loadVideoDirectoryContent(productionFolder), true);
+                            videoManager.loadVideoDirectoryContent(productionFolder), startupReadOnly);
                     if (productionData != null && productionData.getProductionName() != null) {
                         ownerProductions.put(productionData.getProductionName(), productionData);
                     }
