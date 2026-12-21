@@ -1,6 +1,7 @@
 package com.bervan.streamingapp;
 
 import com.bervan.common.service.AuthService;
+import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +13,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/streaming/admin")
 public class StreamingAdminApiController {
+    private static final JsonLogger log = JsonLogger.getLogger(StreamingAdminApiController.class, "streaming");
 
     private final StreamingAdminService adminService;
     private final OwnerScopedProductionMap streamingProductionData;
@@ -37,8 +39,13 @@ public class StreamingAdminApiController {
     public ResponseEntity<?> searchPoster(@PathVariable String name) {
         if (!isAdmin()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         try {
-            return ResponseEntity.ok(Map.of("posters", adminService.findPosters(name)));
+            return ResponseEntity.ok(Map.of("posters", adminService.findPosters(name, streamingProductionData)));
+        } catch (OpenAiPosterSearchService.InvalidPosterLinksException e) {
+            log.warn("Invalid poster links for '{}': {}", name, e.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("message", "OpenAI returned no usable poster links"));
         } catch (Exception e) {
+            log.error("Poster search failed for " + name, e);
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("message", "Could not search for a poster"));
         }
@@ -53,11 +60,13 @@ public class StreamingAdminApiController {
             adminService.savePosterByUrl(name, imageUrl, replaceExisting, streamingProductionData);
             return ResponseEntity.ok().build();
         } catch (StreamingAdminService.PosterAlreadyExistsException e) {
+            log.warn("Poster save skipped for '{}': replacement was not confirmed", name);
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(Map.of("message", "A poster already exists for this production"));
         } catch (Exception e) {
+            log.error("Failed to save poster by URL for " + name, e);
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                    .body(Map.of("message", "Could not download the selected poster"));
+                    .body(Map.of("message", "Could not save the selected poster"));
         }
     }
 

@@ -8,6 +8,7 @@ import com.bervan.logging.JsonLogger;
 import com.bervan.streamingapp.config.OwnerScopedProductionMap;
 import com.bervan.streamingapp.config.ProductionData;
 import com.bervan.streamingapp.config.StreamingConfigLoader;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
@@ -147,8 +148,11 @@ public class StreamingAdminService {
         log.info("Saved poster {} for production: {}", filename, productionName);
     }
 
-    public List<OpenAiPosterSearchService.PosterCandidate> findPosters(String productionName) {
-        return openAiPosterSearchService.findPosters(productionName);
+    public List<OpenAiPosterSearchService.PosterCandidate> findPosters(
+            String productionName, OwnerScopedProductionMap productions) throws JsonProcessingException {
+        ProductionData production = productions.get(productionName);
+        return openAiPosterSearchService.findPosters(productionName,
+                production == null ? null : production.getProductionDetails());
     }
 
     public void savePosterByUrl(String productionName, String imageUrl, boolean replaceExisting,
@@ -159,6 +163,8 @@ public class StreamingAdminService {
         if (files != null) {
             posterExists = files.stream().anyMatch(file -> isPosterFilename(file.getFilename()));
         }
+        log.info("Poster save production='{}' folder={} exists={} replace={}", productionName, productionPath,
+                posterExists, replaceExisting);
         if (posterExists && !replaceExisting) {
             throw new PosterAlreadyExistsException();
         }
@@ -166,6 +172,9 @@ public class StreamingAdminService {
         byte[] posterBytes = openAiPosterSearchService.downloadImage(imageUrl);
         addPoster(productionName, new ByteArrayInputStream(posterBytes), "poster.jpg", streamingProductionData);
         reloadProduction(productionName, streamingProductionData);
+        ProductionData updated = streamingProductionData.get(productionName);
+        log.info("Poster saved production='{}' bytes={} cached={}", productionName, posterBytes.length,
+                updated != null && updated.getBase64PosterSrc() != null && !updated.getBase64PosterSrc().isBlank());
     }
 
     private String resolveProductionPath(String productionName, OwnerScopedProductionMap streamingProductionData) {
