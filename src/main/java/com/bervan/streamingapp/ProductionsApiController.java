@@ -184,6 +184,7 @@ public class ProductionsApiController {
                     null, null, null, null, null,
                     List.of(), List.of(), List.of(), null,
                     "/api/streaming/productions/" + pd.getProductionName() + "/poster",
+                    false,
                     "MP4"
             );
         }
@@ -200,6 +201,7 @@ public class ProductionsApiController {
                 d.getAudioLang() != null ? d.getAudioLang() : List.of(),
                 d.getCountry(),
                 "/api/streaming/productions/" + pd.getProductionName() + "/poster",
+                pd.getBase64PosterSrc() != null && !pd.getBase64PosterSrc().isBlank(),
                 d.getVideoFormat() != null ? d.getVideoFormat().name() : "MP4"
         );
     }
@@ -256,6 +258,7 @@ public class ProductionsApiController {
             List<String> audioLang,
             String country,
             String posterUrl,
+            boolean hasPoster,
             String videoFormat
     ) {
     }
