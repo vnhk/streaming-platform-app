@@ -46,13 +46,13 @@ public class StreamingAdminApiController {
         }
     }
 
-    @PostMapping("/productions/{name}/poster/download")
-    public ResponseEntity<?> downloadPoster(@PathVariable String name, @RequestBody Map<String, Object> request) {
+    @PostMapping("/productions/{name}/poster/by-url")
+    public ResponseEntity<?> savePosterByUrl(@PathVariable String name, @RequestBody Map<String, Object> request) {
         if (!isAdmin()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         String imageUrl = String.valueOf(request.getOrDefault("imageUrl", ""));
         boolean replaceExisting = Boolean.TRUE.equals(request.get("replaceExisting"));
         try {
-            adminService.downloadPoster(name, imageUrl, replaceExisting, streamingProductionData);
+            adminService.savePosterByUrl(name, imageUrl, replaceExisting, streamingProductionData);
             return ResponseEntity.ok().build();
         } catch (StreamingAdminService.PosterAlreadyExistsException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
@@ -183,7 +183,7 @@ public class StreamingAdminApiController {
         if (!isAdmin()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         if (file == null || file.isEmpty()) return ResponseEntity.badRequest().build();
         try {
-            adminService.addPoster(name, file.getInputStream(), file.getOriginalFilename());
+            adminService.addPoster(name, file.getInputStream(), file.getOriginalFilename(), streamingProductionData);
             adminService.reloadProduction(name, streamingProductionData);
             return ResponseEntity.ok().build();
         } catch (Exception e) {

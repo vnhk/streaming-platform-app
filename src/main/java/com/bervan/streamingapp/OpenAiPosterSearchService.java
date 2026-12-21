@@ -44,7 +44,7 @@ public class OpenAiPosterSearchService {
         return matcher.find() ? matcher.group() : null;
     }
 
-    public byte[] downloadPoster(String imageUrl) throws Exception {
+    public byte[] downloadImage(String imageUrl) throws Exception {
         URI uri = URI.create(imageUrl);
         if (!"https".equalsIgnoreCase(uri.getScheme())
                 || !"m.media-amazon.com".equalsIgnoreCase(uri.getHost())

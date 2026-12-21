@@ -108,8 +108,9 @@ public class StreamingAdminService {
         log.info("Saved movie video {} for production: {}", videoFilename, productionName);
     }
 
-    public void addPoster(String productionName, InputStream posterStream, String posterFilename) throws Exception {
-        String productionPath = videoManager.getAppFolder() + File.separator + productionName + File.separator;
+    public void addPoster(String productionName, InputStream posterStream, String posterFilename,
+                          OwnerScopedProductionMap streamingProductionData) throws Exception {
+        String productionPath = resolveProductionPath(productionName, streamingProductionData);
 
         // Clean up any existing poster files in DB
         try {
@@ -154,9 +155,9 @@ public class StreamingAdminService {
         return imageUrl;
     }
 
-    public void downloadPoster(String productionName, String imageUrl, boolean replaceExisting,
-                               OwnerScopedProductionMap streamingProductionData) throws Exception {
-        String productionPath = videoManager.getAppFolder() + File.separator + productionName + File.separator;
+    public void savePosterByUrl(String productionName, String imageUrl, boolean replaceExisting,
+                                OwnerScopedProductionMap streamingProductionData) throws Exception {
+        String productionPath = resolveProductionPath(productionName, streamingProductionData);
         boolean posterExists = false;
         Set<Metadata> files = fileServiceManager.loadByPath(productionPath);
         if (files != null) {
@@ -166,9 +167,18 @@ public class StreamingAdminService {
             throw new PosterAlreadyExistsException();
         }
 
-        byte[] posterBytes = openAiPosterSearchService.downloadPoster(imageUrl);
-        addPoster(productionName, new ByteArrayInputStream(posterBytes), "poster.jpg");
+        byte[] posterBytes = openAiPosterSearchService.downloadImage(imageUrl);
+        addPoster(productionName, new ByteArrayInputStream(posterBytes), "poster.jpg", streamingProductionData);
         reloadProduction(productionName, streamingProductionData);
+    }
+
+    private String resolveProductionPath(String productionName, OwnerScopedProductionMap streamingProductionData) {
+        ProductionData productionData = streamingProductionData == null ? null : streamingProductionData.get(productionName);
+        Metadata mainFolder = productionData == null ? null : productionData.getMainFolder();
+        if (mainFolder == null || mainFolder.getPath() == null || mainFolder.getFilename() == null) {
+            throw new IllegalStateException("Production folder metadata is unavailable for " + productionName);
+        }
+        return mainFolder.getPath() + mainFolder.getFilename() + File.separator;
     }
 
     private boolean isPosterFilename(String filename) {

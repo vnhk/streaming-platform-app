@@ -618,7 +618,7 @@ public class StreamingConfigLoader {
                 try {
                     String posterUrl = openAiPosterSearchService.findPosterUrl(productionData.getProductionName());
                     if (posterUrl != null) {
-                        byte[] posterBytes = openAiPosterSearchService.downloadPoster(posterUrl);
+                        byte[] posterBytes = openAiPosterSearchService.downloadImage(posterUrl);
                         BervanMockMultiPartFile posterFile = new BervanMockMultiPartFile(
                                 "poster.jpg", "poster.jpg", "image/jpeg", posterBytes);
                         UploadResponse saved = fileServiceManager.save(posterFile,
