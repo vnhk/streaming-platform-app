@@ -445,7 +445,7 @@ public class StreamingConfigLoader {
                 isTvSeries ? "tv_series" : "movie");
 
         log.info("Asking AI to generate details for: {}", folderName);
-        String aiResponse = openAIService.askAI(prompt, OpenAIService.GPT_4O_MINI, 0.3, openAiApiKey);
+        String aiResponse = openAIService.askAI(prompt, openAiApiKey);
 
         if (aiResponse == null || aiResponse.isBlank()) {
             log.error("AI returned null or empty response for: {}", folderName);

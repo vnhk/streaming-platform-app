@@ -68,7 +68,7 @@ public class AudioAiMetadataService {
                     Do NOT include markdown fences, backticks, or any additional text.
                     """, cleanArtist.isEmpty() ? "Unknown" : cleanArtist, cleanTitle.isEmpty() ? "Unknown" : cleanTitle);
 
-            String response = openAIService.askAI(prompt, OpenAIService.GPT_4O_MINI, 0.2, openAiApiKey);
+            String response = openAIService.askAI(prompt, openAiApiKey);
             if (response != null && !response.isBlank()) {
                 String cleaned = cleanJsonResponse(response);
                 List<String> parsed = objectMapper.readValue(cleaned, objectMapper.getTypeFactory().constructCollectionType(List.class, String.class));
@@ -146,7 +146,7 @@ public class AudioAiMetadataService {
                     filenamesListStr.isEmpty() ? "(none provided)" : filenamesListStr
             );
 
-            String response = openAIService.askAI(prompt, OpenAIService.GPT_4O_MINI, 0.3, openAiApiKey);
+            String response = openAIService.askAI(prompt, openAiApiKey);
             if (response == null || response.isBlank()) {
                 log.warn("AI returned empty response. Falling back to defaults.");
                 return createFallbackResponse(request);
@@ -253,7 +253,7 @@ public class AudioAiMetadataService {
                         %s
                         """, listBuilder.toString());
 
-                String response = openAIService.askAI(prompt, OpenAIService.GPT_4O_MINI, 0.2, openAiApiKey);
+                String response = openAIService.askAI(prompt, openAiApiKey);
                 if (response != null && !response.isBlank()) {
                     String cleaned = cleanJsonResponse(response);
                     List<TrackInfoSuggestion> parsed = objectMapper.readValue(
