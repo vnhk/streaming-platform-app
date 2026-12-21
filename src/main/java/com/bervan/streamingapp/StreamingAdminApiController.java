@@ -37,9 +37,7 @@ public class StreamingAdminApiController {
     public ResponseEntity<?> searchPoster(@PathVariable String name) {
         if (!isAdmin()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         try {
-            return ResponseEntity.ok(Map.of("imageUrl", adminService.findPoster(name)));
-        } catch (IllegalStateException e) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", e.getMessage()));
+            return ResponseEntity.ok(Map.of("posters", adminService.findPosters(name)));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("message", "Could not search for a poster"));

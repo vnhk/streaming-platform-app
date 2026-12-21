@@ -147,12 +147,8 @@ public class StreamingAdminService {
         log.info("Saved poster {} for production: {}", filename, productionName);
     }
 
-    public String findPoster(String productionName) throws Exception {
-        String imageUrl = openAiPosterSearchService.findPosterUrl(productionName);
-        if (imageUrl == null) {
-            throw new IllegalStateException("No IMDb JPEG poster was found for " + productionName);
-        }
-        return imageUrl;
+    public List<OpenAiPosterSearchService.PosterCandidate> findPosters(String productionName) {
+        return openAiPosterSearchService.findPosters(productionName);
     }
 
     public void savePosterByUrl(String productionName, String imageUrl, boolean replaceExisting,
