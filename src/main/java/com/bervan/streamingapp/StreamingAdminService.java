@@ -32,15 +32,18 @@ public class StreamingAdminService {
     private final FileDiskStorageService fileDiskStorageService;
     private final VideoManager videoManager;
     private final StreamingConfigLoader streamingConfigLoader;
+    private final OpenAiPosterSearchService openAiPosterSearchService;
 
     public StreamingAdminService(FileServiceManager fileServiceManager,
                                  FileDiskStorageService fileDiskStorageService,
                                  VideoManager videoManager,
-                                 StreamingConfigLoader streamingConfigLoader) {
+                                 StreamingConfigLoader streamingConfigLoader,
+                                 OpenAiPosterSearchService openAiPosterSearchService) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.videoManager = videoManager;
         this.streamingConfigLoader = streamingConfigLoader;
+        this.openAiPosterSearchService = openAiPosterSearchService;
     }
 
     public void createProduction(String name, String type, String videoFormat, String description,
@@ -141,6 +144,40 @@ public class StreamingAdminService {
         BervanMockMultiPartFile posterFile = new BervanMockMultiPartFile(filename, filename, contentType, posterBytes);
         fileServiceManager.save(posterFile, "", productionPath, true);
         log.info("Saved poster {} for production: {}", filename, productionName);
+    }
+
+    public String findPoster(String productionName) throws Exception {
+        String imageUrl = openAiPosterSearchService.findPosterUrl(productionName);
+        if (imageUrl == null) {
+            throw new IllegalStateException("No IMDb JPEG poster was found for " + productionName);
+        }
+        return imageUrl;
+    }
+
+    public void downloadPoster(String productionName, String imageUrl, boolean replaceExisting,
+                               OwnerScopedProductionMap streamingProductionData) throws Exception {
+        String productionPath = videoManager.getAppFolder() + File.separator + productionName + File.separator;
+        boolean posterExists = false;
+        Set<Metadata> files = fileServiceManager.loadByPath(productionPath);
+        if (files != null) {
+            posterExists = files.stream().anyMatch(file -> isPosterFilename(file.getFilename()));
+        }
+        if (posterExists && !replaceExisting) {
+            throw new PosterAlreadyExistsException();
+        }
+
+        byte[] posterBytes = openAiPosterSearchService.downloadPoster(imageUrl);
+        addPoster(productionName, new ByteArrayInputStream(posterBytes), "poster.jpg");
+        reloadProduction(productionName, streamingProductionData);
+    }
+
+    private boolean isPosterFilename(String filename) {
+        return "poster.jpg".equalsIgnoreCase(filename)
+                || "poster.jpeg".equalsIgnoreCase(filename)
+                || "poster.png".equalsIgnoreCase(filename);
+    }
+
+    public static class PosterAlreadyExistsException extends RuntimeException {
     }
 
     public void addSubtitlesFromZip(String productionName, InputStream zipStream) throws Exception {

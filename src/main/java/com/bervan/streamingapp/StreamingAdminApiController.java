@@ -33,6 +33,36 @@ public class StreamingAdminApiController {
         return ResponseEntity.ok().build();
     }
 
+    @PostMapping("/productions/{name}/poster/search")
+    public ResponseEntity<?> searchPoster(@PathVariable String name) {
+        if (!isAdmin()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        try {
+            return ResponseEntity.ok(Map.of("imageUrl", adminService.findPoster(name)));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("message", "Could not search for a poster"));
+        }
+    }
+
+    @PostMapping("/productions/{name}/poster/download")
+    public ResponseEntity<?> downloadPoster(@PathVariable String name, @RequestBody Map<String, Object> request) {
+        if (!isAdmin()) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        String imageUrl = String.valueOf(request.getOrDefault("imageUrl", ""));
+        boolean replaceExisting = Boolean.TRUE.equals(request.get("replaceExisting"));
+        try {
+            adminService.downloadPoster(name, imageUrl, replaceExisting, streamingProductionData);
+            return ResponseEntity.ok().build();
+        } catch (StreamingAdminService.PosterAlreadyExistsException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("message", "A poster already exists for this production"));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("message", "Could not download the selected poster"));
+        }
+    }
+
     @PostMapping(value = "/productions", consumes = "multipart/form-data")
     public ResponseEntity<Void> createProduction(
             @RequestParam String name,

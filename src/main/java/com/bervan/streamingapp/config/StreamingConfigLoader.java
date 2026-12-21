@@ -8,6 +8,7 @@ import com.bervan.filestorage.service.FileDBStorageService;
 import com.bervan.filestorage.service.FileDiskStorageService;
 import com.bervan.filestorage.service.FileServiceManager;
 import com.bervan.logging.JsonLogger;
+import com.bervan.streamingapp.OpenAiPosterSearchService;
 import com.bervan.streamingapp.VideoManager;
 import com.bervan.streamingapp.config.structure.BaseRootProductionStructure;
 import com.bervan.streamingapp.config.structure.ProductionFileType;
@@ -41,6 +42,7 @@ public class StreamingConfigLoader {
     private final FileDiskStorageService fileDiskStorageService;
     private final FileDBStorageService fileDBStorageService;
     private final VideoManager videoManager;
+    private final OpenAiPosterSearchService openAiPosterSearchService;
     private final OpenAIService openAIService;
 
     @Value("${openai.api.key:}")
@@ -49,11 +51,13 @@ public class StreamingConfigLoader {
     public StreamingConfigLoader(FileServiceManager fileServiceManager,
             FileDiskStorageService fileDiskStorageService,
             FileDBStorageService fileDBStorageService,
-            VideoManager videoManager) {
+            VideoManager videoManager,
+            OpenAiPosterSearchService openAiPosterSearchService) {
         this.fileServiceManager = fileServiceManager;
         this.fileDiskStorageService = fileDiskStorageService;
         this.fileDBStorageService = fileDBStorageService;
         this.videoManager = videoManager;
+        this.openAiPosterSearchService = openAiPosterSearchService;
         this.openAIService = new OpenAIService(
                 "You are a helpful assistant that generates movie and TV series metadata in JSON format. " +
                         "Provide accurate information based on the title given.");
@@ -609,7 +613,31 @@ public class StreamingConfigLoader {
                 log.error("Error converting poster to base64", e);
             }
         } else {
-            log.warn("No poster found in metadatafor production: {}", mainFolderPath);
+            log.warn("No poster found in metadata for production: {}", mainFolderPath);
+            if (!startupReadOnly) {
+                try {
+                    String posterUrl = openAiPosterSearchService.findPosterUrl(productionData.getProductionName());
+                    if (posterUrl != null) {
+                        byte[] posterBytes = openAiPosterSearchService.downloadPoster(posterUrl);
+                        BervanMockMultiPartFile posterFile = new BervanMockMultiPartFile(
+                                "poster.jpg", "poster.jpg", "image/jpeg", posterBytes);
+                        UploadResponse saved = fileServiceManager.save(posterFile,
+                                "Poster found through OpenAI web search", mainFolderPath, true);
+                        if (saved != null && saved.getMetadata() != null && !saved.getMetadata().isEmpty()) {
+                            Metadata posterMetadata = saved.getMetadata().get(0);
+                            mainFolderFiles.computeIfAbsent(ProductionFileType.POSTER, key -> new ArrayList<>())
+                                    .add(posterMetadata);
+                            productionData.setBase64PosterSrc("data:image/jpeg;base64,"
+                                    + Base64.getEncoder().encodeToString(posterBytes));
+                            log.info("Downloaded missing poster for production: {}", mainFolderPath);
+                        }
+                    } else {
+                        log.warn("No poster image found for production: {}", mainFolderPath);
+                    }
+                } catch (Exception e) {
+                    log.warn("Could not find or save poster for production {}: {}", mainFolderPath, e.getMessage());
+                }
+            }
             // if (startupReadOnly) {
             // return;
             // }
