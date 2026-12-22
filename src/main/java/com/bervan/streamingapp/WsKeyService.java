@@ -38,7 +38,6 @@ public class WsKeyService {
         String key = UUID.randomUUID().toString();
         long expires = Instant.now().toEpochMilli() + ttlMs;
         store.put(key, new KeyInfo(userId, roomId, expires));
-        log.info("WsKeyService: key created — key=" + key + " roomId=" + roomId + " userId=" + userId);
         return key;
     }
 
@@ -53,20 +52,19 @@ public class WsKeyService {
         }
         KeyInfo info = store.remove(key);
         if (info == null) {
-            log.warn("WsKeyService: key not found in store (expired, consumed, or never existed) — key=" + key + " roomId=" + roomId);
+            log.warn("WsKeyService: key not found in store (expired, consumed, or never existed) roomId=" + roomId);
             return Optional.empty();
         }
         if (!Objects.equals(info.roomId, roomId)) {
-            log.warn("WsKeyService: roomId mismatch — expected=" + info.roomId + " actual=" + roomId + " key=" + key);
+            log.warn("WsKeyService: roomId mismatch — expected=" + info.roomId + " actual=" + roomId);
             return Optional.empty();
         }
         long now = Instant.now().toEpochMilli();
         if (now > info.expiresAtMs) {
             long ageMs = now - info.expiresAtMs;
-            log.warn("WsKeyService: key expired — key=" + key + " roomId=" + roomId + " expiredSinceMs=" + ageMs);
+            log.warn("WsKeyService: key expired roomId=" + roomId + " expiredSinceMs=" + ageMs);
             return Optional.empty();
         }
-        log.info("WsKeyService: validateAndConsume — key valid, consumed. userId=" + info.userId + " roomId=" + roomId);
         return Optional.of(info.userId);
     }
 }

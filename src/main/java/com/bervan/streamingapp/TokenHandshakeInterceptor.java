@@ -52,7 +52,7 @@ public class TokenHandshakeInterceptor implements HandshakeInterceptor {
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;
         } else if (tokenService.resolveUserId(token).isEmpty()) {
-            log.warn("TokenHandshakeInterceptor: invalid token, rejecting — token=" + token);
+            log.warn("TokenHandshakeInterceptor: invalid token, rejecting");
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;
         } else {

@@ -26,8 +26,18 @@ public class RemoteControlWebSocketHandler implements WebSocketHandler {
             tvSessions.put(sessionKey, session);
         } else if ("REMOTE".equals(deviceType)) {
             remoteSessions.put(sessionKey, session);
-            log.info("Remote control connected for room: " + sessionKey);
+        } else {
+            log.warn("Remote WS unknown device {}", context(session));
+            return;
         }
+        WebSocketSession peer = "TV".equals(deviceType) ? remoteSessions.get(sessionKey) : tvSessions.get(sessionKey);
+        log.info("Remote WS opened {} peerOpen={}", context(session), peer != null && peer.isOpen());
+    }
+
+    private String context(WebSocketSession session) {
+        Map<String, Object> attributes = session.getAttributes();
+        return "attemptId=" + attributes.get("attemptId") + " deviceType=" + attributes.get("deviceType")
+                + " roomId=" + attributes.get("roomId") + " session=" + session.getId();
     }
 
     @Override
@@ -37,19 +47,26 @@ public class RemoteControlWebSocketHandler implements WebSocketHandler {
         String roomId = (String) session.getAttributes().get("roomId");
         String sessionKey = roomId != null ? roomId : "default";
 
-        // Forward message from remote to TV
-        if (remoteSessions.containsValue(session)) {
-            WebSocketSession tvSession = tvSessions.get(sessionKey);
-            if (tvSession != null && tvSession.isOpen()) {
-                tvSession.sendMessage(new TextMessage(payload));
-            }
+        WebSocketSession peer;
+        if (session.equals(remoteSessions.get(sessionKey))) {
+            peer = tvSessions.get(sessionKey);
+        } else if (session.equals(tvSessions.get(sessionKey))) {
+            peer = remoteSessions.get(sessionKey);
+        } else {
+            log.warn("Remote WS message from inactive session {}", context(session));
+            return;
         }
-        // Forward message from TV to remote (for status updates)
-        else if (tvSessions.containsValue(session)) {
-            WebSocketSession remoteSession = remoteSessions.get(sessionKey);
-            if (remoteSession != null && remoteSession.isOpen()) {
-                remoteSession.sendMessage(new TextMessage(payload));
-            }
+
+        // Log only transitions, as TVs can send frequent playback status updates.
+        boolean available = peer != null && peer.isOpen();
+        Object previous = session.getAttributes().put("peerAvailable", available);
+        if (!available) {
+            if (!Boolean.FALSE.equals(previous)) log.info("Remote WS message dropped, peer unavailable {}", context(session));
+            return;
+        }
+        peer.sendMessage(new TextMessage(payload));
+        if (!Boolean.TRUE.equals(previous)) {
+            log.info("Remote WS forwarding {} peerSession={}", context(session), peer.getId());
         }
     }
 
@@ -57,11 +74,11 @@ public class RemoteControlWebSocketHandler implements WebSocketHandler {
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
         String msg = exception != null ? exception.getMessage() : "";
         if (exception instanceof EOFException) {
-            log.debug("WebSocket client closed the connection");
+            log.debug("Remote WS client closed connection {}", context(session));
         } else if (msg != null && (msg.contains("CLOSED") || msg.contains("Broken pipe") || msg.contains("Connection reset"))) {
-            log.warn("WebSocket client disconnected: " + msg);
+            log.warn("Remote WS disconnected {} error={}", context(session), exception.getClass().getSimpleName());
         } else {
-            log.error("WebSocket transport error: " + msg, exception);
+            log.error("Remote WS transport error {} error={}", context(session), exception == null ? "unknown" : exception.getClass().getSimpleName());
         }
         try {
             if (session != null && session.isOpen()) {
@@ -74,6 +91,7 @@ public class RemoteControlWebSocketHandler implements WebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus closeStatus) throws Exception {
+        log.info("Remote WS closed {} code={}", context(session), closeStatus.getCode());
         cleanupSession(session);
     }
 

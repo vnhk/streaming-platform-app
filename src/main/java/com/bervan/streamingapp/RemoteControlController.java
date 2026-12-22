@@ -1,6 +1,7 @@
 package com.bervan.streamingapp;
 
 import com.bervan.common.user.User;
+import com.bervan.logging.JsonLogger;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -13,6 +14,7 @@ import java.util.UUID;
 @RequestMapping({"/api/streaming", "/streaming"})
 public class RemoteControlController {
 
+    private final JsonLogger log = JsonLogger.getLogger(getClass(), "streaming");
     private final WsKeyService wsKeyService;
 
     public RemoteControlController(WsKeyService wsKeyService) {
@@ -33,6 +35,8 @@ public class RemoteControlController {
         UUID userId = user.getId();
 
         String key = wsKeyService.createKey(userId, roomId);
+        log.info("Remote WS key issued attemptId={} deviceType={} roomId={}",
+                body.get("attemptId"), body.get("deviceType"), roomId);
         return ResponseEntity.ok(Collections.singletonMap("key", key));
     }
 }

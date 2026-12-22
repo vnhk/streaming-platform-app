@@ -32,18 +32,20 @@ public class WsKeyHandshakeInterceptor implements HandshakeInterceptor {
         String key = params.getFirst("key");
         String roomId = params.getFirst("roomId");
 
+        String attemptId = params.getFirst("attemptId");
+        String deviceType = params.getFirst("deviceType");
+        log.info("Remote WS handshake attemptId={} deviceType={} roomId={}", attemptId, deviceType, roomId);
         if (key != null && roomId != null) {
             Optional<UUID> userIdOpt = wsKeyService.validateAndConsume(key, roomId);
             if (userIdOpt.isPresent()) {
                 attributes.put("userId", userIdOpt.get());
+                if (attemptId != null) attributes.put("attemptId", attemptId);
+                log.info("Remote WS key accepted attemptId={} deviceType={} roomId={}", attemptId, deviceType, roomId);
                 return true;
-            } else {
-                log.warn("WsKeyHandshakeInterceptor: validateAndConsume returned empty for key=" + key + " roomId=" + roomId);
             }
-        } else {
-            log.warn("WsKeyHandshakeInterceptor: missing params — key=" + key + " roomId=" + roomId);
         }
-
+        log.warn("Remote WS handshake rejected attemptId={} deviceType={} roomId={} keyPresent={}",
+                attemptId, deviceType, roomId, key != null);
         response.setStatusCode(HttpStatus.UNAUTHORIZED);
         return false;
     }
@@ -51,7 +53,11 @@ public class WsKeyHandshakeInterceptor implements HandshakeInterceptor {
     @Override
     public void afterHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                WebSocketHandler wsHandler, Exception exception) {
-        // no-op
+        if (exception != null) {
+            log.warn("Remote WS upgrade failed attemptId={} error={}",
+                    UriComponentsBuilder.fromUri(request.getURI()).build().getQueryParams().getFirst("attemptId"),
+                    exception.getClass().getSimpleName());
+        }
     }
 }
 
